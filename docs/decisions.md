@@ -40,7 +40,15 @@ Writes three rows of a three-column schema (`id int64`, `name string`, `score do
    `ExampleParquetWriter.builder(...)` is overloaded on Hadoop `Path` and on `OutputFile`. javac needs the Hadoop class to resolve the overload, even though we never use it. `parquet-hadoop` declares Hadoop as *provided*, so it is not pulled in transitively.
 
 3. **Hadoop is also required at runtime.** With `hadoop-client-api` alone the code compiles, but the test fails at runtime. `hadoop-client-runtime` is needed as well.
-   <!-- paste the exact runtime error here -->
+```
+  > Task :minilake-parquet:test FAILED
+
+ParquetRoundTripTest > writeThenReadThreeColumns(Path) FAILED
+    java.lang.NoClassDefFoundError at ParquetRoundTripTest.java:65
+        Caused by: java.lang.ClassNotFoundException at ParquetRoundTripTest.java:65
+
+1 test completed, 1 failed
+```
 
 4. **Cost of the Hadoop dependency:**
 
@@ -78,3 +86,80 @@ Writes three rows of a three-column schema (`id int64`, `name string`, `score do
 
 - **Compression:** the spike wrote uncompressed files. When choosing a codec (Snappy or Zstd), check whether extra codec libraries are needed on the classpath and re-run the round-trip test with that codec.
 - **Implement `InputFile` / `OutputFile` over `ObjectStore`** when the S3 storage backend lands.
+
+---
+
+## D2: What minilake is, and the rules it follows
+
+**Date:** 2026-12-13
+**Status:** Accepted
+**Task:** Planning
+
+### Context
+
+The first plan was a small version of Delta Lake with many features. We narrowed it to something that will be used: one place for other projects to send events, logs and agent runs. It suits data that is added and analysed. It does not suit data edited one row at a time, where Postgres or SQLite fits better.
+
+### Data
+
+- **Fixed envelope, free payload.** Every event has `id`, `time`, `source`, `type` and a JSON `payload` stored as text. The server fills in a missing `id` or `time`. A payload field can be promoted to its own nullable column; older rows stay empty there.
+- **Simple `Row` objects, not Arrow.** D1 ruled out Arrow Dataset, the documented Java route from Parquet to Arrow. DuckDB reads our files, not our Java objects, so interop is unaffected.
+- **Tables appear on the first trusted write.** Agents cannot create or delete tables.
+
+### Commits
+
+- **"Saved" means on disk.** Sync data files, the log file and its directory before confirming. Claim only what the harness tests: process crashes, not power cuts.
+- **Group commit.** The server collects events for up to 1 second or 1,000 events, commits them together, then confirms. Without this, every event would become its own file.
+- **Idempotent batches.** Each sender numbers its batches, and the number is stored in the same commit as Delta's `txn` action. A resent batch is recognised and ignored. Kafka is not needed for this.
+- **One strict conflict rule set.** A delete conflicts with any concurrent append that could match it. A looser level can come later.
+- **Coordination happens only in the log.** Servers keep no shared lock, so several can write to one table.
+- **Refuse what we don't support.** Do not read tables above reader version 1. Do not write to tables above writer version 2, or to tables that use `delta.appendOnly` or column invariants.
+
+### Agent safety
+
+- **Keys decide the route.** Trusted keys write directly. Agent keys must stage.
+- **The owner sets the checks,** per table: required fields, number range, maximum rows per write, unique ID. A rejection says which check failed and why.
+- **Checks rerun if the table changed** between the check and the publish. Otherwise two writes could each pass a uniqueness check and create duplicates together.
+- **Approval follows risk.** Additions that pass publish automatically. Deletes and undo wait for the owner to run `minilake approve <id>` in a terminal.
+- **Undo removes one bad write,** not everything after it. Each staged write therefore gets its own commit, and compaction leaves agent-written files alone for 30 days.
+- **Queries are limited from the first server version:** read-only, no files outside the lake, a time limit and a row limit. Treat stored payloads as untrusted text, since they may contain instructions aimed at an agent.
+
+### Deletion and cleanup
+
+- **Events are kept until deleted.** A delete hides rows at once. The old files are removed after 30 days, so it can be undone until then.
+- **Vacuum removes only files older than 30 days,** and never files that a staged write refers to. A write still in progress looks the same as abandoned files. Staged writes older than 30 days cannot be published.
+
+### Harness
+
+- Start with appends and reads. Add deletes, compaction and vacuum as they are built, and change "every confirmed row is present" to "present unless deleted".
+
+### What we gave up
+
+- **Breadth.** Partitioning, the snapshot cache, S3 and most benchmarks move to later.
+- **Latency.** A write can take about a second to confirm.
+- **A second copy, for now.** Data lives on one disk until cloud backup exists, so minilake must not hold the only copy of anything important.
+- **Immediate erasure.** Real GDPR erasure would also have to remove old versions, log statistics and backups. We can build towards it later.
+
+---
+
+## D3: Batch numbers, starting schema, and what a seed repeats
+
+**Date:** 2026-12-13
+**Status:** Accepted
+**Task:** Spec for build steps 1 and 2
+
+### Decision
+
+- **Batch numbers cannot skip.** Each sender starts at 1 and goes up by one. A number already saved is reported as saved. A number beyond the next one is rejected, along with the number expected. This refines the idempotent batches in D2.
+- **Tables start with only the five envelope fields.** Adding columns comes later.
+- **A seed repeats the work and the injected faults, not the thread timing.** Every failed harness run therefore also saves its full history.
+
+### Reasons
+
+- If batch 5 could be saved before batch 4, a rule of "ignore anything up to 5" would silently drop batch 4.
+- One fixed schema means only two column types to support at first: string and timestamp.
+- Real threads and killed processes cannot be replayed exactly, so we should not claim it.
+
+### What we gave up
+
+- A sender can have only one batch in flight at a time. A project that needs more can use several sender names.
+- A harness failure caused by timing may take several runs to reproduce.
