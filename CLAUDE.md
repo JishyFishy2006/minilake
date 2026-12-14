@@ -6,7 +6,7 @@ It is a learning and portfolio project: the owner must be able to explain every 
 
 ## Status
 
-Done: Gradle skeleton with six modules, CI, and a Parquet round-trip spike that chose parquet-java (D1). Every other module holds only a placeholder test.
+Done: Gradle skeleton with six modules, CI, and a Parquet round-trip spike that chose parquet-java (D1). Core can create an empty table that DuckDB opens. The harness, CLI and bench modules hold only a placeholder test.
 
 Build order. Finish a step's proof before starting the next one:
 

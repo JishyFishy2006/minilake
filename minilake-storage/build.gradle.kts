@@ -1,1 +1,1 @@
-plugins { id("minilake.java-conventions"); `java-library` }
+plugins { id("minilake.coverage-conventions"); `java-library` }
