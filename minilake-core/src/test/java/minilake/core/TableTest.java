@@ -173,6 +173,17 @@ class TableTest {
     }
 
     @Test
+    void timeIsKeptToTheMicrosecondTheFinestDeltaCanStore() throws Exception {
+        Table.create(lake, "events");
+        Event event = new Event("e1", Instant.parse("2026-12-16T10:00:00.123456789Z"), "shop", "order", null);
+
+        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event));
+
+        assertEquals(Instant.parse("2026-12-16T10:00:00.123456Z"), event.time());
+        assertEquals(List.of(event), duckDbEvents());
+    }
+
+    @Test
     void eachLogEntryRecordsItsFilesRowCount() throws Exception {
         Table.create(lake, "events");
         Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1), event(2), event(3)));
