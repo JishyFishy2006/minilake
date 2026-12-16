@@ -38,4 +38,11 @@ public final class LocalLogStore implements LogStore {
                 .orElse(-1);
         }
     }
+
+    @Override
+    public String read(long version) throws IOException {
+      String fileName = String.format(Locale.ROOT, "%020d.json", version);
+      String content = Files.readString(logDir.resolve(fileName));
+      return content;
+    }
 }
