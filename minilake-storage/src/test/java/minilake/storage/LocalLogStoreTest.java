@@ -28,4 +28,20 @@ class LocalLogStoreTest {
         assertThrows(FileAlreadyExistsException.class, () -> log.create(0, "second"));
         assertEquals("first", Files.readString(table.resolve("_delta_log/00000000000000000000.json")));
     }
+
+    @Test
+    void latestVersionIsTheHighestNumberedEntry() throws Exception {
+        LogStore log = new LocalLogStore(table);
+        log.create(0, "a");
+        log.create(1, "b");
+        log.create(10, "c");
+        Files.writeString(table.resolve("_delta_log/notes.txt"), "not an entry");
+
+        assertEquals(10, log.latestVersion());
+    }
+
+    @Test
+    void latestVersionIsMinusOneWhenThereIsNoLog() throws Exception {
+        assertEquals(-1, new LocalLogStore(table).latestVersion());
+    }
 }

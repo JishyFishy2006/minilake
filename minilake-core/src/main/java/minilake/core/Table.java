@@ -2,9 +2,13 @@ package minilake.core;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
 import minilake.storage.LocalLogStore;
+import minilake.storage.LogStore;
 
 /** A table of events, stored as a Delta table in its own directory inside the lake. */
 public final class Table {
@@ -18,7 +22,17 @@ public final class Table {
         {"name":"type","type":"string","nullable":false,"metadata":{}},\
         {"name":"payload","type":"string","nullable":true,"metadata":{}}]}""";
 
-    private Table() {}
+    private final Path dir;
+    private final LogStore log;
+    private final DataFiles dataFiles;
+    private long version;
+
+    private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
+        this.dir = dir;
+        this.log = log;
+        this.dataFiles = dataFiles;
+        this.version = version;
+    }
 
     /**
      * Creates an empty table by writing version 0 of its log.
@@ -26,16 +40,57 @@ public final class Table {
      * @throws FileAlreadyExistsException if the table already exists
      */
     public static void create(Path lake, String name) throws IOException {
-        // The name becomes a directory, so something like "../other" must not escape the lake.
+        try {
+            new LocalLogStore(dir(lake, name)).create(0, versionZero());
+        } catch (FileAlreadyExistsException e) {
+            throw new FileAlreadyExistsException(name, null, "table already exists");
+        }
+    }
+
+    /**
+     * Opens a table that {@link #create} made, ready to append to.
+     *
+     * @throws NoSuchFileException if the table does not exist
+     */
+    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
+        Path dir = dir(lake, name);
+        LogStore log = new LocalLogStore(dir);
+        // shortcut: assumes this is the only writer. #9 handles others committing first.
+        long version = log.latestVersion();
+        if (version < 0) {
+            throw new NoSuchFileException(name, null, "table does not exist");
+        }
+        return new Table(dir, log, dataFiles, version);
+    }
+
+    /**
+     * Saves the events as one new data file plus one log entry that adds it to the table.
+     *
+     * @return the table version that now holds the events
+     */
+    public long append(List<Event> events) throws IOException {
+        if (events.isEmpty()) {
+            throw new IllegalArgumentException("A batch needs at least one event");
+        }
+        // Until the log entry exists, the file is not part of the table, so a failure in between hides it.
+        String file = UUID.randomUUID() + ".parquet";
+        dataFiles.write(dir.resolve(file), events);
+
+        long now = System.currentTimeMillis();
+        log.create(version + 1, """
+            {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
+            {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
+            """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
+        return ++version;
+    }
+
+    /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */
+    private static Path dir(Path lake, String name) {
         if (!name.matches("[A-Za-z0-9_-]+")) {
             throw new IllegalArgumentException(
                 "Table name '" + name + "' may only use letters, digits, '_' and '-'");
         }
-        try {
-            new LocalLogStore(lake.resolve(name)).create(0, versionZero());
-        } catch (FileAlreadyExistsException e) {
-            throw new FileAlreadyExistsException(name, null, "table already exists");
-        }
+        return lake.resolve(name);
     }
 
     /** One action per line, as Delta requires. */
