@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import minilake.parquet.ParquetDataFiles;
+import java.util.Comparator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -96,6 +97,21 @@ class TableTest {
         assertEquals(List.of(1L, 2L, 3L), versions);
         assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), duckDbEvents());
     }
+     @Test
+    void readLatestVersionSameAsDuckDBReturn() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+
+      List<Long> versions = List.of(
+          table.append(List.of(event(1), event(2))),
+          table.append(List.of(event(3))),
+          table.append(List.of(event(4), event(5), event(6))));
+      List<Event> readEvents = table.read();
+      readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
+      assertEquals(duckDbEvents(), readEvents);
+      assertEquals(6, readEvents.size());
+    }
+
 
     @Test
     void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
