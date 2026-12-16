@@ -7,10 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.DriverManager;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import minilake.parquet.ParquetDataFiles;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,25 +30,21 @@ class TableTest {
     void duckDbOpensANewTableAsEmptyWithTheFiveEventFields() throws Exception {
         Table.create(lake, "events");
 
-        try (var db = DriverManager.getConnection("jdbc:duckdb:"); var sql = db.createStatement()) {
-            sql.execute("INSTALL delta");   // downloads DuckDB's Delta reader on first use
-            sql.execute("LOAD delta");
-            try (var rows = sql.executeQuery("SELECT * FROM delta_scan('" + lake.resolve("events") + "')")) {
-                var meta = rows.getMetaData();
-                List<String> columns = new ArrayList<>();
-                for (int i = 1; i <= meta.getColumnCount(); i++) {
-                    columns.add(meta.getColumnName(i) + " " + meta.getColumnTypeName(i));
-                }
-                assertEquals(
-                    List.of(
-                        "id VARCHAR",
-                        "time TIMESTAMP WITH TIME ZONE",
-                        "source VARCHAR",
-                        "type VARCHAR",
-                        "payload VARCHAR"),
-                    columns);
-                assertFalse(rows.next());
+        try (var db = duckDb(); var rows = db.createStatement().executeQuery("SELECT * FROM " + scan())) {
+            var meta = rows.getMetaData();
+            List<String> columns = new ArrayList<>();
+            for (int i = 1; i <= meta.getColumnCount(); i++) {
+                columns.add(meta.getColumnName(i) + " " + meta.getColumnTypeName(i));
             }
+            assertEquals(
+                List.of(
+                    "id VARCHAR",
+                    "time TIMESTAMP WITH TIME ZONE",
+                    "source VARCHAR",
+                    "type VARCHAR",
+                    "payload VARCHAR"),
+                columns);
+            assertFalse(rows.next());
         }
     }
 
@@ -79,5 +81,151 @@ class TableTest {
     @ValueSource(strings = {"", "..", "../outside", "/", "a/b", "a b"})
     void rejectsNamesThatAreNotPlainDirectoryNames(String name) {
         assertThrows(IllegalArgumentException.class, () -> Table.create(lake.resolve("lake"), name));
+    }
+
+    @Test
+    void threeAppendsCreateVersionsOneToThreeAndDuckDbReturnsExactlyTheEventsSent() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+
+        List<Long> versions = List.of(
+            table.append(List.of(event(1), event(2))),
+            table.append(List.of(event(3))),
+            table.append(List.of(event(4), event(5), event(6))));
+
+        assertEquals(List.of(1L, 2L, 3L), versions);
+        assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), duckDbEvents());
+    }
+
+    @Test
+    void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
+        Table.create(lake, "events");
+        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1)));
+
+        long version = Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(2)));
+
+        assertEquals(2, version);
+        assertEquals(List.of(event(1), event(2)), duckDbEvents());
+    }
+
+    @Test
+    void openingATableThatDoesNotExistFails() {
+        var error = assertThrows(NoSuchFileException.class, () -> Table.open(lake, "events", new ParquetDataFiles()));
+
+        assertEquals("events: table does not exist", error.getMessage());
+    }
+
+    @Test
+    void aBatchWithAnEventMissingARequiredFieldIsRejectedAndNothingIsWritten() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+
+        var error = assertThrows(IllegalArgumentException.class, () -> table.append(List.of(
+            event(1),
+            new Event("e2", Instant.now(), null, "order", null))));
+
+        assertEquals("Event is missing required field 'source'", error.getMessage());
+        assertEquals(List.of(), duckDbEvents());
+        try (var files = Files.list(lake.resolve("events"))) {
+            assertEquals(List.of(lake.resolve("events/_delta_log")), files.toList());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"id", "time", "source", "type"})
+    void everyFieldButThePayloadIsRequired(String field) {
+        Instant now = Instant.now();
+        var error = assertThrows(IllegalArgumentException.class, () -> new Event(
+            field.equals("id") ? null : "e1",
+            field.equals("time") ? null : now,
+            field.equals("source") ? null : "shop",
+            field.equals("type") ? null : "order",
+            null));
+
+        assertEquals("Event is missing required field '" + field + "'", error.getMessage());
+    }
+
+    @Test
+    void anEmptyBatchIsRejected() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+
+        assertThrows(IllegalArgumentException.class, () -> table.append(List.of()));
+    }
+
+    @Test
+    void thePayloadKeepsAnyJsonUnchangedAndMayBeMissing() throws Exception {
+        Table.create(lake, "events");
+        List<String> payloads = Arrays.asList(
+            "{\"nested\": {\"list\": [1, 2.50, null, true]}, \"text\": \"ünïcødé \\\"quoted\\\" 🙂\"}",
+            "  [ 1 ,\n 2 ]  ",
+            "42",
+            "\"just a string\"",
+            null);
+        List<Event> events = new ArrayList<>();
+        for (int i = 0; i < payloads.size(); i++) {
+            events.add(new Event("e" + i, Instant.parse("2026-12-16T10:00:00Z"), "shop", "order", payloads.get(i)));
+        }
+
+        Table.open(lake, "events", new ParquetDataFiles()).append(events);
+
+        assertEquals(events, duckDbEvents());
+    }
+
+    @Test
+    void timeIsKeptToTheMicrosecondTheFinestDeltaCanStore() throws Exception {
+        Table.create(lake, "events");
+        Event event = new Event("e1", Instant.parse("2026-12-16T10:00:00.123456789Z"), "shop", "order", null);
+
+        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event));
+
+        assertEquals(Instant.parse("2026-12-16T10:00:00.123456Z"), event.time());
+        assertEquals(List.of(event), duckDbEvents());
+    }
+
+    @Test
+    void eachLogEntryRecordsItsFilesRowCount() throws Exception {
+        Table.create(lake, "events");
+        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1), event(2), event(3)));
+
+        String entry = Files.readString(lake.resolve("events/_delta_log/00000000000000000001.json"));
+
+        assertTrue(entry.contains("\"stats\":\"{\\\"numRecords\\\":3}\""), entry);
+    }
+
+    static Event event(int n) {
+        return new Event("e" + n, Instant.parse("2026-12-16T10:00:00.123456Z").plusSeconds(n), "shop", "order", "{\"n\":" + n + "}");
+    }
+
+    /** Every event DuckDB finds in the table, ordered by id. */
+    List<Event> duckDbEvents() throws Exception {
+        List<Event> events = new ArrayList<>();
+        try (var db = duckDb();
+             var rows = db.createStatement()
+                 .executeQuery("SELECT id, time, source, type, payload FROM " + scan() + " ORDER BY id")) {
+            while (rows.next()) {
+                events.add(new Event(
+                    rows.getString(1),
+                    rows.getObject(2, OffsetDateTime.class).toInstant(),
+                    rows.getString(3),
+                    rows.getString(4),
+                    rows.getString(5)));
+            }
+        }
+        return events;
+    }
+
+    String scan() {
+        return "delta_scan('" + lake.resolve("events") + "')";
+    }
+
+    /** A fresh in-memory DuckDB that can read Delta tables. Closing it closes everything opened on it. */
+    static Connection duckDb() throws Exception {
+        Connection db = DriverManager.getConnection("jdbc:duckdb:");
+        try (var sql = db.createStatement()) {
+            sql.execute("INSTALL delta");   // downloads DuckDB's Delta reader on first use
+            sql.execute("LOAD delta");
+        }
+        return db;
     }
 }

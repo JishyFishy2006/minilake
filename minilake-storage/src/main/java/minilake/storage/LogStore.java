@@ -12,4 +12,7 @@ public interface LogStore {
      * @throws FileAlreadyExistsException if this version is already taken
      */
     void create(long version, String content) throws IOException;
+
+    /** The highest version in the log, or -1 if the log is empty or missing. */
+    long latestVersion() throws IOException;
 }
