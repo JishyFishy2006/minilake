@@ -16,6 +16,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.List;
 import java.util.ArrayList;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import java.util.concurrent.TimeUnit;
+import static org.junit.jupiter.api.Assertions.fail;
 abstract class LogStoreTest{
 
   @TempDir Path table;
@@ -64,6 +66,34 @@ abstract class LogStoreTest{
       executor.shutdown();
     }
 
+  }
+
+  @Test
+  void onlyReadsFullyWrittenText() throws Exception{
+   LogStore log = newStore();
+   ExecutorService executor = Executors.newFixedThreadPool(2);
+   long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+   try{
+    int fiveMB = 5 * 1024 * 1024; 
+    String payload = "a".repeat(fiveMB);
+    Future<String> writerFuture = executor.submit(() -> {
+      log.create(0, payload);
+      return payload;
+    });
+    Future<String> readerFuture = executor.submit(() -> {
+      while(log.latestVersion() != 0 && System.nanoTime() < deadline){}
+      if(log.latestVersion() < 0){
+        fail("writer never published version 0");
+      }
+      String text = log.read(0);
+      return text;
+    });
+    String write = writerFuture.get();
+    String read = readerFuture.get();
+    assertEquals(write, read);
+   }finally{
+     executor.shutdown();
+   }
   }
 
 }
