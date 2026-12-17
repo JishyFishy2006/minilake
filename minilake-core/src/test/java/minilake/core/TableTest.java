@@ -176,6 +176,21 @@ class TableTest {
     }
 
     @Test
+    void staticReads() throws Exception {
+      Table.create(lake, "events");
+      Table writer = Table.open(lake, "events", new ParquetDataFiles());
+      writer.append(List.of(event(1), event(2)));
+      writer.append(List.of(event(3)));
+      writer.append(List.of(event(4), event(5), event(6)));     
+      Table reader = Table.open(lake, "events", new ParquetDataFiles());
+      List<Event> readEventsOne = reader.read();
+      writer.append(List.of(event(7)));
+      List<Event> readEventsTwo = reader.read();
+      assertEquals(readEventsOne, readEventsTwo);
+      assertEquals(6, readEventsOne.size());
+    }
+
+    @Test
     void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
         Table.create(lake, "events");
         Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1)));
