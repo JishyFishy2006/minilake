@@ -16,13 +16,15 @@ import java.util.concurrent.ExecutionException;
 import java.util.List;
 import java.util.ArrayList;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-class LogStoreTest{
+abstract class LogStoreTest{
 
   @TempDir Path table;
 
+  abstract LogStore newStore() throws Exception;
+
   @Test
   void sixteenThreadsOnlyOneWinnerFifteenLosers() throws Exception{
-    LogStore log = new LocalLogStore(table);
+    LogStore log = newStore();
     ExecutorService executor = Executors.newFixedThreadPool(16);
     try{
     for(int j = 0; j < 1000; j++){

@@ -9,7 +9,8 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-class LocalLogStoreTest {
+
+class LocalLogStoreTest extends LogStoreTest{
 
     @TempDir Path table;
 
@@ -52,4 +53,10 @@ class LocalLogStoreTest {
       String read = log.read(0);
       assertEquals("a", read);
     }
+
+   @Override
+    LogStore newStore() {
+      return new LocalLogStore(table);
+  }   
+    
 }
