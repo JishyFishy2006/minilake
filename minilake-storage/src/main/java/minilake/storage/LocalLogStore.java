@@ -6,6 +6,13 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Locale;
 import java.util.stream.Stream;
+import java.util.UUID;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 /** Keeps the log in a table's {@code _delta_log} directory on the local disk. */
 public final class LocalLogStore implements LogStore {
@@ -13,14 +20,36 @@ public final class LocalLogStore implements LogStore {
     private final Path logDir;
 
     public LocalLogStore(Path tableDir) {
-        this.logDir = tableDir.resolve("_delta_log");
+        this.logDir = tableDir.toAbsolutePath().resolve("_delta_log");
     }
 
-    // shortcut: a crash can leave a half-written entry, and nothing is synced to disk. Fixed by #8.
+    private void syncDisc(Path path) throws IOException{
+      try(FileChannel channel = FileChannel.open(
+            path, StandardOpenOption.READ)){
+        channel.force(true);
+            }
+    }
     @Override
     public void create(long version, String content) throws IOException {
         Files.createDirectories(logDir);
-        Files.writeString(file(version), content, StandardOpenOption.CREATE_NEW);
+        String uuid = UUID.randomUUID().toString();
+        Path tempFile = logDir.resolve(uuid + ".tmp");
+        byte[] data = content.getBytes(StandardCharsets.UTF_8);
+        try (FileChannel channel = FileChannel.open(
+              tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)){
+          ByteBuffer buffer = ByteBuffer.wrap(data);
+          while(buffer.hasRemaining()){
+            channel.write(buffer);
+          }
+          channel.force(true);
+          Files.createLink(file(version), tempFile);
+          syncDisc(logDir);
+          syncDisc(logDir.getParent());
+          syncDisc(logDir.getParent().getParent());
+        }
+        finally{
+          Files.deleteIfExists(tempFile);
+        }
     }
 
     @Override
