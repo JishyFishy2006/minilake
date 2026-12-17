@@ -85,10 +85,13 @@ public final class Table {
             """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
         return ++version;
     }
-    public List<Event> read() throws IOException {
+    public List <Event> read() throws IOException {
+      return read(version);
+    }
+    public List<Event> read(long asOf) throws IOException {
       ArrayList <Event> events = new ArrayList<>();
       ObjectMapper mapper = new ObjectMapper();
-      for(long i = 0; i <= version; i++){
+      for(long i = 0; i <= asOf; i++){
         List<String> content = log.read(i).lines().toList();
         for (String line : content){
           JsonNode node = mapper.readTree(line);
