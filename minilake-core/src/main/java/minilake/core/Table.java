@@ -1,11 +1,16 @@
 package minilake.core;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
@@ -26,6 +31,8 @@ public final class Table {
     private final LogStore log;
     private final DataFiles dataFiles;
     private long version;
+    private static final int SUPPORTED_READER_VERSION = 1;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
         this.dir = dir;
@@ -82,6 +89,56 @@ public final class Table {
             {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
             """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
         return ++version;
+    }
+    /**
+     * Reads the table as of the latest version this object has seen.
+     *
+     * @return the events, in no particular order
+     */
+    public List<Event> read() throws IOException {
+        return read(version);
+    }
+
+    /**
+     * Reads the table as it was at an older version, by replaying the log from version 0 up to it.
+     *
+     * @return the events, in no particular order
+     * @throws IllegalArgumentException if this object has not seen that version
+     * @throws UnsupportedOperationException if the table needs a newer Delta reader
+     */
+    public List<Event> read(long asOf) throws IOException {
+        if (asOf < 0) {
+            throw new IllegalArgumentException("Version " + asOf + " is not a valid version");
+        }
+        if (asOf > version) {
+            throw new IllegalArgumentException("Version " + asOf + " is newer than this table's version " + version
+                + "; open the table again to see it");
+        }
+
+        Set<String> files = new HashSet<>();
+        // shortcut: replays from version 0 on every read; checkpoints (build step 5) fix this.
+        for (long i = 0; i <= asOf; i++) {
+            for (String line : log.read(i).lines().toList()) {
+                JsonNode node = JSON.readTree(line);
+                if (node.has("protocol")) {
+                    int required = node.get("protocol").get("minReaderVersion").asInt();
+                    if (required > SUPPORTED_READER_VERSION) {
+                        throw new UnsupportedOperationException("Table needs reader version " + required
+                            + ", but only up to " + SUPPORTED_READER_VERSION + " is supported");
+                    }
+                } else if (node.has("add")) {
+                    files.add(node.get("add").get("path").asText());
+                } else if (node.has("remove")) {
+                    files.remove(node.get("remove").get("path").asText());
+                }
+            }
+        }
+
+        List<Event> events = new ArrayList<>();
+        for (String file : files) {
+            events.addAll(dataFiles.read(dir.resolve(file)));
+        }
+        return events;
     }
 
     /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */

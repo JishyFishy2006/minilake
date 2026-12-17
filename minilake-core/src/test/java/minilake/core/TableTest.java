@@ -17,10 +17,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import minilake.parquet.ParquetDataFiles;
+import java.util.Comparator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import minilake.storage.LocalLogStore;
+import minilake.storage.LogStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 class TableTest {
 
@@ -95,6 +99,102 @@ class TableTest {
 
         assertEquals(List.of(1L, 2L, 3L), versions);
         assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), duckDbEvents());
+    }
+     @Test
+    void readLatestVersionSameAsDuckDBReturn() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      List<Event> readEvents = table.read();
+      readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
+      assertEquals(duckDbEvents(), readEvents);
+      assertEquals(6, readEvents.size());
+    }
+
+    @Test
+    void readVersion() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      List<Event> readEvents = table.read(2);
+      readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();     
+      assertEquals(List.of(event(1), event(2), event(3)), readEvents);
+      assertEquals(3, readEvents.size());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 9})
+    void readingAVersionThatDoesNotExistFails(long version) throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      assertThrows(IllegalArgumentException.class, () -> table.read(version));
+    }
+    
+    @Test
+    void rejectsIfVersionMissing() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      Files.delete(lake.resolve("events/_delta_log/00000000000000000002.json"));
+      assertThrows(NoSuchFileException.class, () -> table.read(3));
+    }
+
+    @Test
+    void canReadRemoves() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      LogStore log = new LocalLogStore(lake.resolve("events"));
+      String addLine = log.read(2).lines().filter(line -> line.startsWith("{\"add\"")).findFirst().orElseThrow();
+      String file = new ObjectMapper().readTree(addLine).get("add").get("path").asText();
+
+      // remove it, as version 4
+      log.create(4, """
+          {"remove":{"path":"%s","dataChange":true}}
+          """.formatted(file));
+
+      // open again, so the table sees version 4
+      List<Event> readEvents = Table.open(lake, "events", new ParquetDataFiles()).read().stream()
+          .sorted(Comparator.comparing(Event::id))
+          .toList();
+      assertEquals(List.of(event(1), event(2), event(4), event(5), event(6)), readEvents);
+    }
+
+    @Test
+    void anOpenViewDoesNotChangeAfterALaterAppend() throws Exception {
+      Table.create(lake, "events");
+      Table writer = Table.open(lake, "events", new ParquetDataFiles());
+      writer.append(List.of(event(1), event(2)));
+      writer.append(List.of(event(3)));
+      writer.append(List.of(event(4), event(5), event(6)));     
+      Table reader = Table.open(lake, "events", new ParquetDataFiles());
+      List<Event> readEventsOne = reader.read();
+      writer.append(List.of(event(7)));
+      List<Event> readEventsTwo = reader.read();
+      assertEquals(readEventsOne, readEventsTwo);
+      assertEquals(6, readEventsOne.size());
+    }
+
+    @Test
+    void refuseReaderVersionAboveOne() throws Exception {
+      Table.create(lake, "events");
+      LogStore log = new LocalLogStore(lake.resolve("events"));
+
+      log.create(1, """
+          {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
+          """);
+      assertThrows(UnsupportedOperationException.class, () -> Table.open(lake, "events", new ParquetDataFiles()).read());
     }
 
     @Test

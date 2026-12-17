@@ -44,4 +44,12 @@ class LocalLogStoreTest {
     void latestVersionIsMinusOneWhenThereIsNoLog() throws Exception {
         assertEquals(-1, new LocalLogStore(table).latestVersion());
     }
+
+    @Test
+    void canReadLog() throws Exception {
+      LogStore log = new LocalLogStore(table);
+      log.create(0, "a");
+      String read = log.read(0);
+      assertEquals("a", read);
+    }
 }

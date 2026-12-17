@@ -163,3 +163,27 @@ The first plan was a small version of Delta Lake with many features. We narrowed
 
 - A sender can have only one batch in flight at a time. A project that needs more can use several sender names.
 - A harness failure caused by timing may take several runs to reproduce.
+
+---
+
+## D4: JSON parser: Jackson
+
+**Date:** 2026-12-16
+**Status:** Accepted
+**Task:** #7 (log replay)
+
+### Decision
+
+Use Jackson (`jackson-databind`) in `minilake-core` to read log entries, one line at a time, through its tree model (`ObjectMapper.readTree` and `JsonNode`).
+
+### Reasons
+
+- Java's standard library has no JSON parser.
+- Jackson is widely used.
+- The tree model reads an action without a class for each action type.
+
+Gson was the alternative. The two were not benchmarked.
+
+### What we gave up
+
+- A new dependency in core.

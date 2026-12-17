@@ -20,8 +20,7 @@ public final class LocalLogStore implements LogStore {
     @Override
     public void create(long version, String content) throws IOException {
         Files.createDirectories(logDir);
-        String fileName = String.format(Locale.ROOT, "%020d.json", version);
-        Files.writeString(logDir.resolve(fileName), content, StandardOpenOption.CREATE_NEW);
+        Files.writeString(file(version), content, StandardOpenOption.CREATE_NEW);
     }
 
     @Override
@@ -37,5 +36,14 @@ public final class LocalLogStore implements LogStore {
                 .max()
                 .orElse(-1);
         }
+    }
+
+    @Override
+    public String read(long version) throws IOException {
+        return Files.readString(file(version));
+    }
+
+    private Path file(long version) {
+        return logDir.resolve(String.format(Locale.ROOT, "%020d.json", version));
     }
 }
