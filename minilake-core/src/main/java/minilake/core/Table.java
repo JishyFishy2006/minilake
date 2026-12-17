@@ -32,6 +32,7 @@ public final class Table {
     private final DataFiles dataFiles;
     private long version;
     private static final int SUPPORTED_READER_VERSION = 1;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
         this.dir = dir;
@@ -106,15 +107,19 @@ public final class Table {
      * @throws UnsupportedOperationException if the table needs a newer Delta reader
      */
     public List<Event> read(long asOf) throws IOException {
-        if (asOf < 0 || asOf > version) {
+        if (asOf < 0) {
             throw new IllegalArgumentException("Version " + asOf + " is not a valid version");
+        }
+        if (asOf > version) {
+            throw new IllegalArgumentException("Version " + asOf + " is newer than this table's version " + version
+                + "; open the table again to see it");
         }
 
         Set<String> files = new HashSet<>();
-        ObjectMapper mapper = new ObjectMapper();
+        // shortcut: replays from version 0 on every read; checkpoints (build step 5) fix this.
         for (long i = 0; i <= asOf; i++) {
             for (String line : log.read(i).lines().toList()) {
-                JsonNode node = mapper.readTree(line);
+                JsonNode node = JSON.readTree(line);
                 if (node.has("protocol")) {
                     int required = node.get("protocol").get("minReaderVersion").asInt();
                     if (required > SUPPORTED_READER_VERSION) {
