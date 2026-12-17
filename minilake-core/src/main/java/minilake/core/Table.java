@@ -89,6 +89,10 @@ public final class Table {
       return read(version);
     }
     public List<Event> read(long asOf) throws IOException {
+      if (asOf < 0||asOf > version){
+        throw new IllegalArgumentException("Version " + version + " is not a valid version");
+      }
+
       ArrayList <Event> events = new ArrayList<>();
       ObjectMapper mapper = new ObjectMapper();
       for(long i = 0; i <= asOf; i++){

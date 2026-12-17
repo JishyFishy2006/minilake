@@ -126,6 +126,17 @@ class TableTest {
       assertEquals(3, readEvents.size());
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {-1, 9})
+    void isVersionValid(long version) throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      List<Long> versions = List.of(
+          table.append(List.of(event(1), event(2))),
+          table.append(List.of(event(3))),
+          table.append(List.of(event(4), event(5), event(6))));
+      assertThrows(IllegalArgumentException.class, () -> table.read(version));
+    }
 
     @Test
     void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
