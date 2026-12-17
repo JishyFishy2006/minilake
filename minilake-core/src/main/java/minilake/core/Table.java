@@ -88,6 +88,11 @@ public final class Table {
             """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
         return ++version;
     }
+    /**
+     * Uses Read replay through log to construct current view of table at any given version, if version not specified most recent version
+     *
+     * @return all the events held at table version chosen
+     */
     public List <Event> read() throws IOException {
       return read(version);
     }
@@ -119,8 +124,8 @@ public final class Table {
         }
       }
       for (String file : files){
-        List <Event> event = dataFiles.read(dir.resolve(file));
-        events.addAll(event);
+        List <Event> data = dataFiles.read(dir.resolve(file));
+        events.addAll(data);
       }
 
       
