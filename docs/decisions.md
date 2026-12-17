@@ -163,3 +163,18 @@ The first plan was a small version of Delta Lake with many features. We narrowed
 
 - A sender can have only one batch in flight at a time. A project that needs more can use several sender names.
 - A harness failure caused by timing may take several runs to reproduce.
+
+## D4: JSON Parser
+
+**Date:** 2026-12-16
+**Status:** Accepted
+**Task:** Issue #7 - Read Replay
+
+### Decision
+- **Jackson as JSON Parser** using JSON Node and Object Mappers to read through JSON
+
+### Reasons
+- **Jackson was industry standard** Chose over Gson because faster, more efficient
+
+### Drawbacks
+- **New Dependency** in gradle build
