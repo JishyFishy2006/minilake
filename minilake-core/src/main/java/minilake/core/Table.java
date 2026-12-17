@@ -102,6 +102,11 @@ public final class Table {
         List<String> content = log.read(i).lines().toList();
         for (String line : content){
           JsonNode node = mapper.readTree(line);
+          if (node.has("protocol")){
+            if (node.get("protocol").get("minReaderVersion").asInt() > 1){
+              throw new UnsupportedOperationException("minReaderVersion for file is greater than one");
+            }
+          }
           if(node.has("add")){
             String file = node.get("add").get("path").asText();
             files.add(file);

@@ -191,6 +191,17 @@ class TableTest {
     }
 
     @Test
+    void refuseReaderVersionAboveOne() throws Exception {
+      Table.create(lake, "events");
+      LogStore log = new LocalLogStore(lake.resolve("events"));
+
+      log.create(1, """
+          {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
+          """);
+      assertThrows(UnsupportedOperationException.class, () -> Table.open(lake, "events", new ParquetDataFiles()).read());
+    }
+
+    @Test
     void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
         Table.create(lake, "events");
         Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1)));
