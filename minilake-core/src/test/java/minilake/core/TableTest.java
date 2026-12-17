@@ -137,6 +137,17 @@ class TableTest {
           table.append(List.of(event(4), event(5), event(6))));
       assertThrows(IllegalArgumentException.class, () -> table.read(version));
     }
+    
+    @Test
+    void rejectsIfVersionMissing() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      Files.delete(lake.resolve("events/_delta_log/00000000000000000002.json"));
+      assertThrows(NoSuchFileException.class, () -> table.read(3));
+    }
 
     @Test
     void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
