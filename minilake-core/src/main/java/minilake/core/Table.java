@@ -9,7 +9,9 @@ import java.util.List;
 import java.util.UUID;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
-
+import java.util.ArrayList;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 /** A table of events, stored as a Delta table in its own directory inside the lake. */
 public final class Table {
 
@@ -83,7 +85,26 @@ public final class Table {
             """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
         return ++version;
     }
+    public List<Event> read() throws IOException {
+      ArrayList <Event> events = new ArrayList<>();
+      ObjectMapper mapper = new ObjectMapper();
+      for(long i = 0; i <= version; i++){
+        List<String> content = log.read(i).lines().toList();
+        for (String line : content){
+          JsonNode node = mapper.readTree(line);
+          if(node.has("add")){
+            String file = node.get("add").get("path").asText();
+            List <Event> event = dataFiles.read(dir.resolve(file));
+            events.addAll(event);
+          }
+        }
 
+      }
+      return events;
+    }
+
+  
+ 
     /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */
     private static Path dir(Path lake, String name) {
         if (!name.matches("[A-Za-z0-9_-]+")) {
