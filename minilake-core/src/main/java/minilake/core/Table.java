@@ -30,6 +30,7 @@ public final class Table {
     private final LogStore log;
     private final DataFiles dataFiles;
     private long version;
+    private static final int SUPPORTED_READER_VERSION = 1;
 
     private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
         this.dir = dir;
@@ -103,7 +104,7 @@ public final class Table {
         for (String line : content){
           JsonNode node = mapper.readTree(line);
           if (node.has("protocol")){
-            if (node.get("protocol").get("minReaderVersion").asInt() > 1){
+            if (node.get("protocol").get("minReaderVersion").asInt() > SUPPORTED_READER_VERSION){
               throw new UnsupportedOperationException("minReaderVersion for file is greater than one");
             }
           }
