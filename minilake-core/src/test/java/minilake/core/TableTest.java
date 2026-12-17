@@ -22,6 +22,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import minilake.storage.LocalLogStore;
+import minilake.storage.LogStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 class TableTest {
 
@@ -147,6 +150,29 @@ class TableTest {
       table.append(List.of(event(4), event(5), event(6)));
       Files.delete(lake.resolve("events/_delta_log/00000000000000000002.json"));
       assertThrows(NoSuchFileException.class, () -> table.read(3));
+    }
+
+    @Test
+    void canReadRemoves() throws Exception {
+      Table.create(lake, "events");
+      Table table = Table.open(lake, "events", new ParquetDataFiles());
+      table.append(List.of(event(1), event(2)));
+      table.append(List.of(event(3)));
+      table.append(List.of(event(4), event(5), event(6)));
+      LogStore log = new LocalLogStore(lake.resolve("events"));
+      String addLine = log.read(2).lines().filter(line -> line.startsWith("{\"add\"")).findFirst().orElseThrow();
+      String file = new ObjectMapper().readTree(addLine).get("add").get("path").asText();
+
+      // remove it, as version 4
+      log.create(4, """
+          {"remove":{"path":"%s","dataChange":true}}
+          """.formatted(file));
+
+      // open again, so the table sees version 4
+      List<Event> readEvents = Table.open(lake, "events", new ParquetDataFiles()).read().stream()
+          .sorted(Comparator.comparing(Event::id))
+          .toList();
+      assertEquals(List.of(event(1), event(2), event(4), event(5), event(6)), readEvents);
     }
 
     @Test

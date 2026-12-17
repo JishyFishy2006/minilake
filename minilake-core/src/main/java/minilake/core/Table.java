@@ -12,6 +12,8 @@ import minilake.storage.LogStore;
 import java.util.ArrayList;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.HashSet;
+import java.util.Set;
 /** A table of events, stored as a Delta table in its own directory inside the lake. */
 public final class Table {
 
@@ -90,10 +92,11 @@ public final class Table {
     }
     public List<Event> read(long asOf) throws IOException {
       if (asOf < 0||asOf > version){
-        throw new IllegalArgumentException("Version " + version + " is not a valid version");
+        throw new IllegalArgumentException("Version " + asOf + " is not a valid version");
       }
 
       ArrayList <Event> events = new ArrayList<>();
+      Set <String> files = new HashSet<>();
       ObjectMapper mapper = new ObjectMapper();
       for(long i = 0; i <= asOf; i++){
         List<String> content = log.read(i).lines().toList();
@@ -101,12 +104,20 @@ public final class Table {
           JsonNode node = mapper.readTree(line);
           if(node.has("add")){
             String file = node.get("add").get("path").asText();
-            List <Event> event = dataFiles.read(dir.resolve(file));
-            events.addAll(event);
+            files.add(file);
+          }
+          else if (node.has("remove")){
+            String file = node.get("remove").get("path").asText();
+            files.remove(file);
           }
         }
-
       }
+      for (String file : files){
+        List <Event> event = dataFiles.read(dir.resolve(file));
+        events.addAll(event);
+      }
+
+      
       return events;
     }
 
