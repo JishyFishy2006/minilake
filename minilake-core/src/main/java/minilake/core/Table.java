@@ -1,19 +1,20 @@
 package minilake.core;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
-import java.util.ArrayList;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.HashSet;
-import java.util.Set;
+
 /** A table of events, stored as a Delta table in its own directory inside the lake. */
 public final class Table {
 
@@ -89,51 +90,52 @@ public final class Table {
         return ++version;
     }
     /**
-     * Uses Read replay through log to construct current view of table at any given version, if version not specified most recent version
+     * Reads the table as of the latest version this object has seen.
      *
-     * @return all the events held at table version chosen
+     * @return the events, in no particular order
      */
-    public List <Event> read() throws IOException {
-      return read(version);
+    public List<Event> read() throws IOException {
+        return read(version);
     }
+
+    /**
+     * Reads the table as it was at an older version, by replaying the log from version 0 up to it.
+     *
+     * @return the events, in no particular order
+     * @throws IllegalArgumentException if this object has not seen that version
+     * @throws UnsupportedOperationException if the table needs a newer Delta reader
+     */
     public List<Event> read(long asOf) throws IOException {
-      if (asOf < 0||asOf > version){
-        throw new IllegalArgumentException("Version " + asOf + " is not a valid version");
-      }
-
-      ArrayList <Event> events = new ArrayList<>();
-      Set <String> files = new HashSet<>();
-      ObjectMapper mapper = new ObjectMapper();
-      for(long i = 0; i <= asOf; i++){
-        List<String> content = log.read(i).lines().toList();
-        for (String line : content){
-          JsonNode node = mapper.readTree(line);
-          if (node.has("protocol")){
-            if (node.get("protocol").get("minReaderVersion").asInt() > SUPPORTED_READER_VERSION){
-              throw new UnsupportedOperationException("minReaderVersion for file is greater than one");
-            }
-          }
-          if(node.has("add")){
-            String file = node.get("add").get("path").asText();
-            files.add(file);
-          }
-          else if (node.has("remove")){
-            String file = node.get("remove").get("path").asText();
-            files.remove(file);
-          }
+        if (asOf < 0 || asOf > version) {
+            throw new IllegalArgumentException("Version " + asOf + " is not a valid version");
         }
-      }
-      for (String file : files){
-        List <Event> data = dataFiles.read(dir.resolve(file));
-        events.addAll(data);
-      }
 
-      
-      return events;
+        Set<String> files = new HashSet<>();
+        ObjectMapper mapper = new ObjectMapper();
+        for (long i = 0; i <= asOf; i++) {
+            for (String line : log.read(i).lines().toList()) {
+                JsonNode node = mapper.readTree(line);
+                if (node.has("protocol")) {
+                    int required = node.get("protocol").get("minReaderVersion").asInt();
+                    if (required > SUPPORTED_READER_VERSION) {
+                        throw new UnsupportedOperationException("Table needs reader version " + required
+                            + ", but only up to " + SUPPORTED_READER_VERSION + " is supported");
+                    }
+                } else if (node.has("add")) {
+                    files.add(node.get("add").get("path").asText());
+                } else if (node.has("remove")) {
+                    files.remove(node.get("remove").get("path").asText());
+                }
+            }
+        }
+
+        List<Event> events = new ArrayList<>();
+        for (String file : files) {
+            events.addAll(dataFiles.read(dir.resolve(file)));
+        }
+        return events;
     }
 
-  
- 
     /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */
     private static Path dir(Path lake, String name) {
         if (!name.matches("[A-Za-z0-9_-]+")) {

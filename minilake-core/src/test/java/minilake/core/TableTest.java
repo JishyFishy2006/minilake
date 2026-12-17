@@ -128,7 +128,7 @@ class TableTest {
 
     @ParameterizedTest
     @ValueSource(longs = {-1, 9})
-    void isVersionValid(long version) throws Exception {
+    void readingAVersionThatDoesNotExistFails(long version) throws Exception {
       Table.create(lake, "events");
       Table table = Table.open(lake, "events", new ParquetDataFiles());
       table.append(List.of(event(1), event(2)));
@@ -172,7 +172,7 @@ class TableTest {
     }
 
     @Test
-    void staticReads() throws Exception {
+    void anOpenViewDoesNotChangeAfterALaterAppend() throws Exception {
       Table.create(lake, "events");
       Table writer = Table.open(lake, "events", new ParquetDataFiles());
       writer.append(List.of(event(1), event(2)));
