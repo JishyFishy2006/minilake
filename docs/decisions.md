@@ -187,3 +187,34 @@ Gson was the alternative. The two were not benchmarked.
 ### What we gave up
 
 - A new dependency in core.
+
+## D5: Publish log entries with a hard link
+
+**Date:** 2026-12-17
+**Status:** Accepted
+**Task:** #8 (atomic commit)
+
+### Decision
+
+`LocalLogStore` writes a log entry to `_delta_log/<uuid>.tmp`, syncs it, then publishes it under its version number with a hard link (`Files.createLink`), and removes the temporary name. After the link it syncs `_delta_log`, the table directory and the lake directory. `ParquetDataFiles` syncs each data file and its directory before `write` returns.
+
+### Reasons
+
+- The link fails if the version already exists, so exactly one writer wins.
+- The content is written and synced before the entry gets its real name, so a reader never sees half of it.
+- A `.tmp` name does not look like a log entry, so readers ignore it.
+- It needs no new dependency.
+
+### Alternatives
+
+- **Plain write:** overwrites an existing entry.
+- **Exclusive create:** does not overwrite, but the file exists before its content does.
+- **`rename`:** replaces an existing entry.
+- **`rename` with `RENAME_NOREPLACE`:** does not replace, but is Linux-only and needs filesystem support. Could be revisited.
+
+### What we gave up
+
+- The filesystem must support hard links.
+- A crash can leave a `.tmp` file behind (#21).
+- The syncs are checked by review, not by a test, and power cuts are not claimed (D2).
+- If a directory sync fails after the link, the entry is visible but the caller gets an error (#11).

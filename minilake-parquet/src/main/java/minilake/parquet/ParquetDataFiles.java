@@ -1,7 +1,9 @@
 package minilake.parquet;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -59,6 +61,8 @@ public final class ParquetDataFiles implements DataFiles {
                 writer.write(row);
             }
         }
+        sync(file);
+        sync(file.toAbsolutePath().getParent());
     }
 
     @Override
@@ -81,5 +85,11 @@ public final class ParquetDataFiles implements DataFiles {
             }
         }
         return events;
+    }
+
+    private void sync(Path path) throws IOException {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            channel.force(true);
+        }
     }
 }

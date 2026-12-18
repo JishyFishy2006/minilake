@@ -8,8 +8,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import java.util.stream.Stream;
+import java.util.List;
 
-class LocalLogStoreTest {
+
+class LocalLogStoreTest extends LogStoreTest{
 
     @TempDir Path table;
 
@@ -24,9 +27,15 @@ class LocalLogStoreTest {
     void refusesToReplaceAnExistingVersion() throws Exception {
         LogStore log = new LocalLogStore(table);
         log.create(0, "first");
-
         assertThrows(FileAlreadyExistsException.class, () -> log.create(0, "second"));
         assertEquals("first", Files.readString(table.resolve("_delta_log/00000000000000000000.json")));
+        try(Stream<Path> files = Files.list(table.resolve("_delta_log"))){
+          List<String> names = files.map(file -> file.getFileName().toString()).toList();
+          assertEquals(1, names.size());
+
+        }
+
+
     }
 
     @Test
@@ -38,6 +47,7 @@ class LocalLogStoreTest {
         Files.writeString(table.resolve("_delta_log/notes.txt"), "not an entry");
 
         assertEquals(10, log.latestVersion());
+        
     }
 
     @Test
@@ -52,4 +62,10 @@ class LocalLogStoreTest {
       String read = log.read(0);
       assertEquals("a", read);
     }
+
+   @Override
+    LogStore newStore() {
+      return new LocalLogStore(table);
+  }   
+    
 }
