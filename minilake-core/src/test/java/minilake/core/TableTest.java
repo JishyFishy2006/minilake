@@ -386,6 +386,32 @@ class TableTest {
         RivalLogStore rival = new RivalLogStore(log, 21);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
         assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
+        assertEquals(List.of(), duckDbEvents());
+    }
+
+    @Test
+    void throwsExceptionIfProtocolShiftedSinceFail() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log);
+        log.create(1, """
+          {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
+          """);
+        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+        assertEquals(1, log.latestVersion());
+    }
+
+    @Test
+    void throwsExceptionIfMetaDataShiftedSinceFail() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log);
+        log.create(1, """
+          {"metaData":{"id":"changed"}}
+        """);
+
+        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
     }
 
     static Event event(int n) {

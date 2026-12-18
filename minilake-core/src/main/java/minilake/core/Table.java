@@ -100,11 +100,28 @@ public final class Table {
                 return version;
             } catch (FileAlreadyExistsException e) {
                 long next = log.latestVersion();
+                long localVersion = version;
+                while (localVersion != next) {
+                    localVersion++;
+                    for (String line : log.read(localVersion).lines().toList()) {
+                        JsonNode node = JSON.readTree(line);
+                        if (node.has("protocol")) {
+                            throw new IllegalStateException("Batch not saved: version " + localVersion
+                                    + " changed the protocol of table " + dir.getFileName());
+                        } else if (node.has("metaData")) {
+
+                            throw new IllegalStateException("Batch not saved: version " + localVersion
+                                    + " changed the metaData of table " + dir.getFileName());
+                        }
+                    }
+                }
                 version = next;
             }
             tries++;
         }
-        throw new ConcurrentModificationException("Ran out of Retries was not able to append value");
+
+        throw new ConcurrentModificationException(
+                "Batch not saved: lost " + RETRIES + " races in a row on table " + dir.getFileName());
     }
     /**
      * Reads the table as of the latest version this object has seen.
