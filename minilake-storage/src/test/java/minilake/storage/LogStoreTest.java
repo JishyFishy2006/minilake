@@ -1,13 +1,9 @@
 package minilake.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import java.util.concurrent.Future;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
@@ -19,8 +15,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.fail;
 abstract class LogStoreTest{
-
-  @TempDir Path table;
 
   abstract LogStore newStore() throws Exception;
 

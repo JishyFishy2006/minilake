@@ -9,6 +9,7 @@ public interface LogStore {
 
     /**
      * Adds one log entry. Never replaces an existing one.
+     * Readers see the whole entry or none of it, and it is on disk when this returns.
      *
      * @throws FileAlreadyExistsException if this version is already taken
      */
