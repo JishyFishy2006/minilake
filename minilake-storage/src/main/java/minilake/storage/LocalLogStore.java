@@ -1,18 +1,15 @@
 package minilake.storage;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Locale;
-import java.util.stream.Stream;
 import java.util.UUID;
-import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import java.util.stream.Stream;
 
 /** Keeps the log in a table's {@code _delta_log} directory on the local disk. */
 public final class LocalLogStore implements LogStore {
@@ -23,32 +20,24 @@ public final class LocalLogStore implements LogStore {
         this.logDir = tableDir.toAbsolutePath().resolve("_delta_log");
     }
 
-    private void syncDisc(Path path) throws IOException{
-      try(FileChannel channel = FileChannel.open(
-            path, StandardOpenOption.READ)){
-        channel.force(true);
-            }
-    }
     @Override
     public void create(long version, String content) throws IOException {
         Files.createDirectories(logDir);
-        String uuid = UUID.randomUUID().toString();
-        Path tempFile = logDir.resolve(uuid + ".tmp");
+        Path tempFile = logDir.resolve(UUID.randomUUID() + ".tmp");
         byte[] data = content.getBytes(StandardCharsets.UTF_8);
         try (FileChannel channel = FileChannel.open(
-              tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)){
-          ByteBuffer buffer = ByteBuffer.wrap(data);
-          while(buffer.hasRemaining()){
-            channel.write(buffer);
-          }
-          channel.force(true);
-          Files.createLink(file(version), tempFile);
-          syncDisc(logDir);
-          syncDisc(logDir.getParent());
-          syncDisc(logDir.getParent().getParent());
-        }
-        finally{
-          Files.deleteIfExists(tempFile);
+                tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            ByteBuffer buffer = ByteBuffer.wrap(data);
+            while (buffer.hasRemaining()) {
+                channel.write(buffer);
+            }
+            channel.force(true);
+            Files.createLink(file(version), tempFile);
+            sync(logDir);
+            sync(logDir.getParent());
+            sync(logDir.getParent().getParent());
+        } finally {
+            Files.deleteIfExists(tempFile);
         }
     }
 
@@ -70,6 +59,12 @@ public final class LocalLogStore implements LogStore {
     @Override
     public String read(long version) throws IOException {
         return Files.readString(file(version));
+    }
+
+    private void sync(Path path) throws IOException {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            channel.force(true);
+        }
     }
 
     private Path file(long version) {
