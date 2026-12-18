@@ -23,6 +23,9 @@ import org.apache.parquet.io.MessageColumnIO;
 import org.apache.parquet.io.RecordReader;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.MessageTypeParser;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.StandardOpenOption;
 
 /** Stores events in Parquet files, with one column per event field. */
 public final class ParquetDataFiles implements DataFiles {
@@ -37,7 +40,12 @@ public final class ParquetDataFiles implements DataFiles {
           optional binary payload (STRING);
         }
         """);
-
+  private void syncDisc(Path path) throws IOException{
+      try(FileChannel channel = FileChannel.open(
+            path, StandardOpenOption.READ)){
+        channel.force(true);
+            }
+    }
     @Override
     public void write(Path file, List<Event> events) throws IOException {
         SimpleGroupFactory groups = new SimpleGroupFactory(SCHEMA);
@@ -57,8 +65,12 @@ public final class ParquetDataFiles implements DataFiles {
                     row.append("payload", e.payload());
                 }
                 writer.write(row);
+
             }
+            
         }
+        syncDisc(file);
+        syncDisc(file.toAbsolutePath().getParent());
     }
 
     @Override
