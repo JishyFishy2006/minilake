@@ -2,9 +2,11 @@ package minilake.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -15,45 +17,45 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
-import minilake.parquet.ParquetDataFiles;
 import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import minilake.parquet.ParquetDataFiles;
+import minilake.storage.LocalLogStore;
+import minilake.storage.LogStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import minilake.storage.LocalLogStore;
-import minilake.storage.LogStore;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.concurrent.Future;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class TableTest {
 
-    @TempDir Path lake;
+    @TempDir
+    Path lake;
 
     @Test
     void duckDbOpensANewTableAsEmptyWithTheFiveEventFields() throws Exception {
         Table.create(lake, "events");
 
-        try (var db = duckDb(); var rows = db.createStatement().executeQuery("SELECT * FROM " + scan())) {
+        try (var db = duckDb();
+                var rows = db.createStatement().executeQuery("SELECT * FROM " + scan())) {
             var meta = rows.getMetaData();
             List<String> columns = new ArrayList<>();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
                 columns.add(meta.getColumnName(i) + " " + meta.getColumnTypeName(i));
             }
             assertEquals(
-                List.of(
-                    "id VARCHAR",
-                    "time TIMESTAMP WITH TIME ZONE",
-                    "source VARCHAR",
-                    "type VARCHAR",
-                    "payload VARCHAR"),
-                columns);
+                    List.of(
+                            "id VARCHAR",
+                            "time TIMESTAMP WITH TIME ZONE",
+                            "source VARCHAR",
+                            "type VARCHAR",
+                            "payload VARCHAR"),
+                    columns);
             assertFalse(rows.next());
         }
     }
@@ -68,9 +70,11 @@ class TableTest {
         assertEquals(3, actions.size());
         assertTrue(actions.get(0).contains("\"operation\":\"CREATE TABLE\""));
         assertEquals("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":2}}", actions.get(1));
-        String metaData = actions.get(2).replace("\\", "");   // unescape the schema
+        String metaData = actions.get(2).replace("\\", ""); // unescape the schema
         for (String required : List.of("id", "time", "source", "type")) {
-            assertTrue(metaData.matches(".*\"name\":\"" + required + "\",\"type\":\"\\w+\",\"nullable\":false.*"), required);
+            assertTrue(
+                    metaData.matches(".*\"name\":\"" + required + "\",\"type\":\"\\w+\",\"nullable\":false.*"),
+                    required);
         }
         assertTrue(metaData.contains("\"name\":\"payload\",\"type\":\"string\",\"nullable\":true"));
     }
@@ -89,46 +93,42 @@ class TableTest {
 
     @Test
     void sixteenTableCreatesOnlyOneWinnerFifteenLosers() throws Exception {
-      ExecutorService executor = Executors.newFixedThreadPool(16);
-      try{
-      for(int j = 0; j < 12; j ++){
-        int id = j;
-        String name = "Table" + id;
-        CountDownLatch latch = new CountDownLatch(1);
-        List<Future<Integer>> futures = new ArrayList<>();
-        for(int i = 0; i < 16; i++){
-          int thread = i;
-          Future<Integer> future = executor.submit(() ->{
-            latch.await();
-            Table.create(lake, name);
-            return thread;
-          });
-          futures.add(future);
-
-
+        ExecutorService executor = Executors.newFixedThreadPool(16);
+        try {
+            for (int j = 0; j < 12; j++) {
+                int id = j;
+                String name = "Table" + id;
+                CountDownLatch latch = new CountDownLatch(1);
+                List<Future<Integer>> futures = new ArrayList<>();
+                for (int i = 0; i < 16; i++) {
+                    int thread = i;
+                    Future<Integer> future = executor.submit(() -> {
+                        latch.await();
+                        Table.create(lake, name);
+                        return thread;
+                    });
+                    futures.add(future);
+                }
+                latch.countDown();
+                int successes = 0;
+                int failures = 0;
+                for (Future<Integer> future : futures) {
+                    try {
+                        future.get();
+                        successes++;
+                    } catch (ExecutionException e) {
+                        assertInstanceOf(FileAlreadyExistsException.class, e.getCause());
+                        failures++;
+                    }
+                }
+                assertEquals(15, failures);
+                assertEquals(1, successes);
+                Table table = Table.open(lake, name, new ParquetDataFiles());
+                assertTrue(table.read().isEmpty());
+            }
+        } finally {
+            executor.shutdown();
         }
-        latch.countDown();
-        int successes = 0;
-        int failures = 0;
-        for(Future<Integer> future:futures){
-          try{
-            future.get();
-            successes++;
-          }
-          catch(ExecutionException e){
-            assertInstanceOf(FileAlreadyExistsException.class, e.getCause());
-            failures++;
-          }
-        }
-        assertEquals(15, failures);
-        assertEquals(1, successes);
-        Table table = Table.open(lake, name, new ParquetDataFiles());
-        assertTrue(table.read().isEmpty());
-      }
-      }
-      finally{
-        executor.shutdown();
-      }
     }
 
     @ParameterizedTest
@@ -143,108 +143,116 @@ class TableTest {
         Table table = Table.open(lake, "events", new ParquetDataFiles());
 
         List<Long> versions = List.of(
-            table.append(List.of(event(1), event(2))),
-            table.append(List.of(event(3))),
-            table.append(List.of(event(4), event(5), event(6))));
+                table.append(List.of(event(1), event(2))),
+                table.append(List.of(event(3))),
+                table.append(List.of(event(4), event(5), event(6))));
 
         assertEquals(List.of(1L, 2L, 3L), versions);
         assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), duckDbEvents());
     }
-     @Test
+
+    @Test
     void readLatestVersionSameAsDuckDBReturn() throws Exception {
-      Table.create(lake, "events");
-      Table table = Table.open(lake, "events", new ParquetDataFiles());
-      table.append(List.of(event(1), event(2)));
-      table.append(List.of(event(3)));
-      table.append(List.of(event(4), event(5), event(6)));
-      List<Event> readEvents = table.read();
-      readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
-      assertEquals(duckDbEvents(), readEvents);
-      assertEquals(6, readEvents.size());
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append(List.of(event(1), event(2)));
+        table.append(List.of(event(3)));
+        table.append(List.of(event(4), event(5), event(6)));
+        List<Event> readEvents = table.read();
+        readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
+        assertEquals(duckDbEvents(), readEvents);
+        assertEquals(6, readEvents.size());
     }
 
     @Test
     void readVersion() throws Exception {
-      Table.create(lake, "events");
-      Table table = Table.open(lake, "events", new ParquetDataFiles());
-      table.append(List.of(event(1), event(2)));
-      table.append(List.of(event(3)));
-      table.append(List.of(event(4), event(5), event(6)));
-      List<Event> readEvents = table.read(2);
-      readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();     
-      assertEquals(List.of(event(1), event(2), event(3)), readEvents);
-      assertEquals(3, readEvents.size());
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append(List.of(event(1), event(2)));
+        table.append(List.of(event(3)));
+        table.append(List.of(event(4), event(5), event(6)));
+        List<Event> readEvents = table.read(2);
+        readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
+        assertEquals(List.of(event(1), event(2), event(3)), readEvents);
+        assertEquals(3, readEvents.size());
     }
 
     @ParameterizedTest
     @ValueSource(longs = {-1, 9})
     void readingAVersionThatDoesNotExistFails(long version) throws Exception {
-      Table.create(lake, "events");
-      Table table = Table.open(lake, "events", new ParquetDataFiles());
-      table.append(List.of(event(1), event(2)));
-      table.append(List.of(event(3)));
-      table.append(List.of(event(4), event(5), event(6)));
-      assertThrows(IllegalArgumentException.class, () -> table.read(version));
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append(List.of(event(1), event(2)));
+        table.append(List.of(event(3)));
+        table.append(List.of(event(4), event(5), event(6)));
+        assertThrows(IllegalArgumentException.class, () -> table.read(version));
     }
-    
+
     @Test
     void rejectsIfVersionMissing() throws Exception {
-      Table.create(lake, "events");
-      Table table = Table.open(lake, "events", new ParquetDataFiles());
-      table.append(List.of(event(1), event(2)));
-      table.append(List.of(event(3)));
-      table.append(List.of(event(4), event(5), event(6)));
-      Files.delete(lake.resolve("events/_delta_log/00000000000000000002.json"));
-      assertThrows(NoSuchFileException.class, () -> table.read(3));
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append(List.of(event(1), event(2)));
+        table.append(List.of(event(3)));
+        table.append(List.of(event(4), event(5), event(6)));
+        Files.delete(lake.resolve("events/_delta_log/00000000000000000002.json"));
+        assertThrows(NoSuchFileException.class, () -> table.read(3));
     }
 
     @Test
     void canReadRemoves() throws Exception {
-      Table.create(lake, "events");
-      Table table = Table.open(lake, "events", new ParquetDataFiles());
-      table.append(List.of(event(1), event(2)));
-      table.append(List.of(event(3)));
-      table.append(List.of(event(4), event(5), event(6)));
-      LogStore log = new LocalLogStore(lake.resolve("events"));
-      String addLine = log.read(2).lines().filter(line -> line.startsWith("{\"add\"")).findFirst().orElseThrow();
-      String file = new ObjectMapper().readTree(addLine).get("add").get("path").asText();
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append(List.of(event(1), event(2)));
+        table.append(List.of(event(3)));
+        table.append(List.of(event(4), event(5), event(6)));
+        LogStore log = new LocalLogStore(lake.resolve("events"));
+        String addLine = log.read(2)
+                .lines()
+                .filter(line -> line.startsWith("{\"add\""))
+                .findFirst()
+                .orElseThrow();
+        String file =
+                new ObjectMapper().readTree(addLine).get("add").get("path").asText();
 
-      // remove it, as version 4
-      log.create(4, """
+        // remove it, as version 4
+        log.create(4, """
           {"remove":{"path":"%s","dataChange":true}}
           """.formatted(file));
 
-      // open again, so the table sees version 4
-      List<Event> readEvents = Table.open(lake, "events", new ParquetDataFiles()).read().stream()
-          .sorted(Comparator.comparing(Event::id))
-          .toList();
-      assertEquals(List.of(event(1), event(2), event(4), event(5), event(6)), readEvents);
+        // open again, so the table sees version 4
+        List<Event> readEvents = Table.open(lake, "events", new ParquetDataFiles()).read().stream()
+                .sorted(Comparator.comparing(Event::id))
+                .toList();
+        assertEquals(List.of(event(1), event(2), event(4), event(5), event(6)), readEvents);
     }
 
     @Test
     void anOpenViewDoesNotChangeAfterALaterAppend() throws Exception {
-      Table.create(lake, "events");
-      Table writer = Table.open(lake, "events", new ParquetDataFiles());
-      writer.append(List.of(event(1), event(2)));
-      writer.append(List.of(event(3)));
-      writer.append(List.of(event(4), event(5), event(6)));     
-      Table reader = Table.open(lake, "events", new ParquetDataFiles());
-      List<Event> readEventsOne = reader.read();
-      writer.append(List.of(event(7)));
-      List<Event> readEventsTwo = reader.read();
-      assertEquals(readEventsOne, readEventsTwo);
-      assertEquals(6, readEventsOne.size());
+        Table.create(lake, "events");
+        Table writer = Table.open(lake, "events", new ParquetDataFiles());
+        writer.append(List.of(event(1), event(2)));
+        writer.append(List.of(event(3)));
+        writer.append(List.of(event(4), event(5), event(6)));
+        Table reader = Table.open(lake, "events", new ParquetDataFiles());
+        List<Event> readEventsOne = reader.read();
+        writer.append(List.of(event(7)));
+        List<Event> readEventsTwo = reader.read();
+        assertEquals(readEventsOne, readEventsTwo);
+        assertEquals(6, readEventsOne.size());
     }
 
     @Test
     void refuseReaderVersionAboveOne() throws Exception {
-      Table.create(lake, "events");
-      LogStore log = new LocalLogStore(lake.resolve("events"));
+        Table.create(lake, "events");
+        LogStore log = new LocalLogStore(lake.resolve("events"));
 
-      log.create(1, """
+        log.create(1, """
           {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
           """);
-      assertThrows(UnsupportedOperationException.class, () -> Table.open(lake, "events", new ParquetDataFiles()).read());
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> Table.open(lake, "events", new ParquetDataFiles()).read());
     }
 
     @Test
@@ -270,9 +278,9 @@ class TableTest {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
 
-        var error = assertThrows(IllegalArgumentException.class, () -> table.append(List.of(
-            event(1),
-            new Event("e2", Instant.now(), null, "order", null))));
+        var error = assertThrows(
+                IllegalArgumentException.class,
+                () -> table.append(List.of(event(1), new Event("e2", Instant.now(), null, "order", null))));
 
         assertEquals("Event is missing required field 'source'", error.getMessage());
         assertEquals(List.of(), duckDbEvents());
@@ -285,12 +293,14 @@ class TableTest {
     @ValueSource(strings = {"id", "time", "source", "type"})
     void everyFieldButThePayloadIsRequired(String field) {
         Instant now = Instant.now();
-        var error = assertThrows(IllegalArgumentException.class, () -> new Event(
-            field.equals("id") ? null : "e1",
-            field.equals("time") ? null : now,
-            field.equals("source") ? null : "shop",
-            field.equals("type") ? null : "order",
-            null));
+        var error = assertThrows(
+                IllegalArgumentException.class,
+                () -> new Event(
+                        field.equals("id") ? null : "e1",
+                        field.equals("time") ? null : now,
+                        field.equals("source") ? null : "shop",
+                        field.equals("type") ? null : "order",
+                        null));
 
         assertEquals("Event is missing required field '" + field + "'", error.getMessage());
     }
@@ -307,11 +317,11 @@ class TableTest {
     void thePayloadKeepsAnyJsonUnchangedAndMayBeMissing() throws Exception {
         Table.create(lake, "events");
         List<String> payloads = Arrays.asList(
-            "{\"nested\": {\"list\": [1, 2.50, null, true]}, \"text\": \"ünïcødé \\\"quoted\\\" 🙂\"}",
-            "  [ 1 ,\n 2 ]  ",
-            "42",
-            "\"just a string\"",
-            null);
+                "{\"nested\": {\"list\": [1, 2.50, null, true]}, \"text\": \"ünïcødé \\\"quoted\\\" 🙂\"}",
+                "  [ 1 ,\n 2 ]  ",
+                "42",
+                "\"just a string\"",
+                null);
         List<Event> events = new ArrayList<>();
         for (int i = 0; i < payloads.size(); i++) {
             events.add(new Event("e" + i, Instant.parse("2026-12-16T10:00:00Z"), "shop", "order", payloads.get(i)));
@@ -344,22 +354,27 @@ class TableTest {
     }
 
     static Event event(int n) {
-        return new Event("e" + n, Instant.parse("2026-12-16T10:00:00.123456Z").plusSeconds(n), "shop", "order", "{\"n\":" + n + "}");
+        return new Event(
+                "e" + n,
+                Instant.parse("2026-12-16T10:00:00.123456Z").plusSeconds(n),
+                "shop",
+                "order",
+                "{\"n\":" + n + "}");
     }
 
     /** Every event DuckDB finds in the table, ordered by id. */
     List<Event> duckDbEvents() throws Exception {
         List<Event> events = new ArrayList<>();
         try (var db = duckDb();
-             var rows = db.createStatement()
-                 .executeQuery("SELECT id, time, source, type, payload FROM " + scan() + " ORDER BY id")) {
+                var rows = db.createStatement()
+                        .executeQuery("SELECT id, time, source, type, payload FROM " + scan() + " ORDER BY id")) {
             while (rows.next()) {
                 events.add(new Event(
-                    rows.getString(1),
-                    rows.getObject(2, OffsetDateTime.class).toInstant(),
-                    rows.getString(3),
-                    rows.getString(4),
-                    rows.getString(5)));
+                        rows.getString(1),
+                        rows.getObject(2, OffsetDateTime.class).toInstant(),
+                        rows.getString(3),
+                        rows.getString(4),
+                        rows.getString(5)));
             }
         }
         return events;
@@ -373,7 +388,7 @@ class TableTest {
     static Connection duckDb() throws Exception {
         Connection db = DriverManager.getConnection("jdbc:duckdb:");
         try (var sql = db.createStatement()) {
-            sql.execute("INSTALL delta");   // downloads DuckDB's Delta reader on first use
+            sql.execute("INSTALL delta"); // downloads DuckDB's Delta reader on first use
             sql.execute("LOAD delta");
         }
         return db;

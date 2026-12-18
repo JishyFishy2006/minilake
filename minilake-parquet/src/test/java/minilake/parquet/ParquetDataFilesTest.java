@@ -13,11 +13,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 class ParquetDataFilesTest {
 
-    @TempDir Path dir;
+    @TempDir
+    Path dir;
 
     final List<Event> events = List.of(
-        new Event("1", Instant.parse("2026-12-16T10:15:30.123456Z"), "shop", "order", "{\"total\": 9.5}"),
-        new Event("2", Instant.parse("1969-07-20T20:17:00Z"), "nasa", "landing", null));
+            new Event("1", Instant.parse("2026-12-16T10:15:30.123456Z"), "shop", "order", "{\"total\": 9.5}"),
+            new Event("2", Instant.parse("1969-07-20T20:17:00Z"), "nasa", "landing", null));
 
     @Test
     void eventsWrittenToAFileReadBackUnchanged() throws Exception {

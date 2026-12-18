@@ -23,5 +23,5 @@ public interface LogStore {
      *
      * @throws NoSuchFileException if this version doesn't exist
      */
-    String read(long version) throws IOException; 
+    String read(long version) throws IOException;
 }

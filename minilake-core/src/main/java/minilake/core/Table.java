@@ -112,7 +112,7 @@ public final class Table {
         }
         if (asOf > version) {
             throw new IllegalArgumentException("Version " + asOf + " is newer than this table's version " + version
-                + "; open the table again to see it");
+                    + "; open the table again to see it");
         }
 
         Set<String> files = new HashSet<>();
@@ -124,7 +124,7 @@ public final class Table {
                     int required = node.get("protocol").get("minReaderVersion").asInt();
                     if (required > SUPPORTED_READER_VERSION) {
                         throw new UnsupportedOperationException("Table needs reader version " + required
-                            + ", but only up to " + SUPPORTED_READER_VERSION + " is supported");
+                                + ", but only up to " + SUPPORTED_READER_VERSION + " is supported");
                     }
                 } else if (node.has("add")) {
                     files.add(node.get("add").get("path").asText());
@@ -144,8 +144,7 @@ public final class Table {
     /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */
     private static Path dir(Path lake, String name) {
         if (!name.matches("[A-Za-z0-9_-]+")) {
-            throw new IllegalArgumentException(
-                "Table name '" + name + "' may only use letters, digits, '_' and '-'");
+            throw new IllegalArgumentException("Table name '" + name + "' may only use letters, digits, '_' and '-'");
         }
         return lake.resolve(name);
     }
