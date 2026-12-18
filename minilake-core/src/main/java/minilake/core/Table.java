@@ -84,11 +84,21 @@ public final class Table {
         dataFiles.write(dir.resolve(file), events);
 
         long now = System.currentTimeMillis();
-        log.create(version + 1, """
-            {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
-            {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
-            """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
-        return ++version;
+        String logString =  """
+              {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
+              {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
+              """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size());
+ 
+        try{
+          log.create(version + 1,  logString);
+          version = version + 1;
+        }
+        catch(FileAlreadyExistsException e){
+          long next = log.latestVersion() + 1;
+          log.create(next, logString);
+          version = next;
+          }
+        return version;
     }
     /**
      * Reads the table as of the latest version this object has seen.

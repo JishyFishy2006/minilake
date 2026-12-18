@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.FileAlreadyExistsException;
@@ -353,6 +354,19 @@ class TableTest {
         assertTrue(entry.contains("\"stats\":\"{\\\"numRecords\\\":3}\""), entry);
     }
 
+    @Test
+    void aWriterThatLosesTheRaceStillSavesItsBatch() throws Exception{
+      Table.create(lake, "events");
+      Table table1 = Table.open(lake, "events", new ParquetDataFiles());
+      Table table2 = Table.open(lake, "events", new ParquetDataFiles());
+      long version1 = table1.append(List.of(event(1), event(2), event(3)));
+      long version2 = table2.append(List.of(event(4), event(5), event(6)));
+      List<Event> read = duckDbEvents();
+      assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), read);
+      assertEquals(1, version1);
+      assertEquals(2, version2);
+
+    }
     static Event event(int n) {
         return new Event(
                 "e" + n,
