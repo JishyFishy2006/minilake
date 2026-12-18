@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.List;
 import java.util.ArrayList;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.fail;
 abstract class LogStoreTest{
@@ -84,7 +85,7 @@ abstract class LogStoreTest{
     });
     String write = writerFuture.get();
     String read = readerFuture.get();
-    assertEquals(write, read);
+    assertTrue(write.equals(read), "reader saw a partial entry");
    }finally{
      executor.shutdown();
    }
