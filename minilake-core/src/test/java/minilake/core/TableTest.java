@@ -25,6 +25,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class TableTest {
 
@@ -79,6 +86,50 @@ class TableTest {
 
         assertEquals("events: table already exists", error.getMessage());
         assertEquals(before, Files.readString(versionZero));
+    }
+
+    @Test
+    void sixteenTableCreatesOnlyOneWinnerFifteenLosers() throws Exception {
+      ExecutorService executor = Executors.newFixedThreadPool(16);
+      try{
+      for(int j = 0; j < 12; j ++){
+        int id = j;
+        String name = "Table" + id;
+        CountDownLatch latch = new CountDownLatch(1);
+        List<Future<Integer>> futures = new ArrayList<>();
+        for(int i = 0; i < 16; i++){
+          int thread = i;
+          Future<Integer> future = executor.submit(() ->{
+            latch.await();
+            Table.create(lake, name);
+            return thread;
+          });
+          futures.add(future);
+
+
+        }
+        latch.countDown();
+        int successes = 0;
+        int failures = 0;
+        for(Future<Integer> future:futures){
+          try{
+            future.get();
+            successes++;
+          }
+          catch(ExecutionException e){
+            assertInstanceOf(FileAlreadyExistsException.class, e.getCause());
+            failures++;
+          }
+        }
+        assertEquals(15, failures);
+        assertEquals(1, successes);
+        Table table = Table.open(lake, name, new ParquetDataFiles());
+        assertTrue(table.read().isEmpty());
+      }
+      }
+      finally{
+        executor.shutdown();
+      }
     }
 
     @ParameterizedTest
