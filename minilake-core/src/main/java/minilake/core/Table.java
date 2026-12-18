@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
+import java.util.ConcurrentModificationException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -33,6 +34,7 @@ public final class Table {
     private long version;
     private static final int SUPPORTED_READER_VERSION = 1;
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int RETRIES = 5;
 
     private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
         this.dir = dir;
@@ -59,16 +61,18 @@ public final class Table {
      *
      * @throws NoSuchFileException if the table does not exist
      */
-    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
+    static Table open(Path lake, String name, DataFiles dataFiles, LogStore log) throws IOException {
         Path dir = dir(lake, name);
-        LogStore log = new LocalLogStore(dir);
-        // shortcut: assumes this is the only writer. #9 handles others committing first.
         long version = log.latestVersion();
         if (version < 0) {
             throw new NoSuchFileException(name, null, "table does not exist");
         }
         return new Table(dir, log, dataFiles, version);
     }
+    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException{
+      return open(lake, name, dataFiles, new LocalLogStore(dir(lake,name)));
+    }
+    
 
     /**
      * Saves the events as one new data file plus one log entry that adds it to the table.
@@ -88,17 +92,20 @@ public final class Table {
               {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
               {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
               """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size());
- 
-        try{
-          log.create(version + 1,  logString);
-          version = version + 1;
-        }
-        catch(FileAlreadyExistsException e){
-          long next = log.latestVersion() + 1;
-          log.create(next, logString);
-          version = next;
+        int tries = 0;
+          while(tries < RETRIES){
+          try{
+            log.create(version + 1,  logString);
+            version = version + 1;
+            return version;
           }
-        return version;
+          catch(FileAlreadyExistsException e){
+            long next = log.latestVersion();
+            version = next;
+            }
+          tries++;
+          }
+        throw new ConcurrentModificationException("Ran out of Retries was not able to append value");
     }
     /**
      * Reads the table as of the latest version this object has seen.
