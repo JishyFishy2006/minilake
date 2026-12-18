@@ -6,3 +6,10 @@ build
 
 # Ignore Kotlin plugin data
 .kotlin
+
+# Editor and OS files
+.DS_Store
+.classpath
+.project
+.settings/
+bin/
