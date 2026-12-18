@@ -4,11 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
-import java.util.ConcurrentModificationException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.ConcurrentModificationException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -69,10 +69,10 @@ public final class Table {
         }
         return new Table(dir, log, dataFiles, version);
     }
-    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException{
-      return open(lake, name, dataFiles, new LocalLogStore(dir(lake,name)));
+
+    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
+        return open(lake, name, dataFiles, new LocalLogStore(dir(lake, name)));
     }
-    
 
     /**
      * Saves the events as one new data file plus one log entry that adds it to the table.
@@ -88,23 +88,22 @@ public final class Table {
         dataFiles.write(dir.resolve(file), events);
 
         long now = System.currentTimeMillis();
-        String logString =  """
+        String logString = """
               {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
               {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
               """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size());
         int tries = 0;
-          while(tries < RETRIES){
-          try{
-            log.create(version + 1,  logString);
-            version = version + 1;
-            return version;
-          }
-          catch(FileAlreadyExistsException e){
-            long next = log.latestVersion();
-            version = next;
+        while (tries < RETRIES) {
+            try {
+                log.create(version + 1, logString);
+                version = version + 1;
+                return version;
+            } catch (FileAlreadyExistsException e) {
+                long next = log.latestVersion();
+                version = next;
             }
-          tries++;
-          }
+            tries++;
+        }
         throw new ConcurrentModificationException("Ran out of Retries was not able to append value");
     }
     /**

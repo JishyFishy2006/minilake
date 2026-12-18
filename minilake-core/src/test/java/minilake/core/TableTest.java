@@ -7,8 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
-import java.util.ConcurrentModificationException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -19,6 +19,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -32,7 +33,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import java.io.IOException;
 
 class TableTest {
 
@@ -356,37 +356,36 @@ class TableTest {
     }
 
     @Test
-    void aWriterThatLosesTheRaceStillSavesItsBatch() throws Exception{
-      Table.create(lake, "events");
-      Table table1 = Table.open(lake, "events", new ParquetDataFiles());
-      Table table2 = Table.open(lake, "events", new ParquetDataFiles());
-      long version1 = table1.append(List.of(event(1), event(2), event(3)));
-      long version2 = table2.append(List.of(event(4), event(5), event(6)));
-      List<Event> read = duckDbEvents();
-      assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), read);
-      assertEquals(1, version1);
-      assertEquals(2, version2);
-
-    }
-    
-    @Test
-    void aWriterStillSavesBatchAfterLosingMoreThanOnce() throws Exception{
-      Table.create(lake, "events");
-      LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-      RivalLogStore rival = new RivalLogStore(log, 3);
-      Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
-      long version = table.append(List.of(event(1)));
-      assertEquals(List.of(event(1)), duckDbEvents());
-      assertEquals(4, version);
+    void aWriterThatLosesTheRaceStillSavesItsBatch() throws Exception {
+        Table.create(lake, "events");
+        Table table1 = Table.open(lake, "events", new ParquetDataFiles());
+        Table table2 = Table.open(lake, "events", new ParquetDataFiles());
+        long version1 = table1.append(List.of(event(1), event(2), event(3)));
+        long version2 = table2.append(List.of(event(4), event(5), event(6)));
+        List<Event> read = duckDbEvents();
+        assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), read);
+        assertEquals(1, version1);
+        assertEquals(2, version2);
     }
 
     @Test
-    void throwsExceptionIfLosesMoreThanRetries() throws Exception{
-      Table.create(lake, "events");
-      LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-      RivalLogStore rival = new RivalLogStore(log, 21);
-      Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
-      assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
+    void aWriterStillSavesBatchAfterLosingMoreThanOnce() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 3);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
+        long version = table.append(List.of(event(1)));
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(4, version);
+    }
+
+    @Test
+    void throwsExceptionIfLosesMoreThanRetries() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 21);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
+        assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
     }
 
     static Event event(int n) {
@@ -415,35 +414,35 @@ class TableTest {
         }
         return events;
     }
-      /** A log where a rival takes the version first, a set number of times. */
-  static class RivalLogStore implements LogStore {
-      private final LogStore real;
-      private int rivalsLeft;
+    /** A log where a rival takes the version first, a set number of times. */
+    static class RivalLogStore implements LogStore {
+        private final LogStore real;
+        private int rivalsLeft;
 
-      RivalLogStore(LogStore real, int rivals) {
-          this.real = real;
-          this.rivalsLeft = rivals;
-      }
+        RivalLogStore(LogStore real, int rivals) {
+            this.real = real;
+            this.rivalsLeft = rivals;
+        }
 
-      @Override
-      public void create(long version, String content) throws IOException {
-          if (rivalsLeft > 0) {
-              rivalsLeft--;
-              real.create(version, "{\"commitInfo\":{}}\n");   // the rival gets there first
-          }
-          real.create(version, content);                       // so this one fails
-      }
+        @Override
+        public void create(long version, String content) throws IOException {
+            if (rivalsLeft > 0) {
+                rivalsLeft--;
+                real.create(version, "{\"commitInfo\":{}}\n"); // the rival gets there first
+            }
+            real.create(version, content); // so this one fails
+        }
 
-      @Override
-      public long latestVersion() throws IOException {
-          return real.latestVersion();
-      }
+        @Override
+        public long latestVersion() throws IOException {
+            return real.latestVersion();
+        }
 
-      @Override
-      public String read(long version) throws IOException {
-          return real.read(version);
-      }
-  }
+        @Override
+        public String read(long version) throws IOException {
+            return real.read(version);
+        }
+    }
 
     String scan() {
         return "delta_scan('" + lake.resolve("events") + "')";
