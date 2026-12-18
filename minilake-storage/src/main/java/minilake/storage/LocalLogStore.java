@@ -25,8 +25,8 @@ public final class LocalLogStore implements LogStore {
         Files.createDirectories(logDir);
         Path tempFile = logDir.resolve(UUID.randomUUID() + ".tmp");
         byte[] data = content.getBytes(StandardCharsets.UTF_8);
-        try (FileChannel channel = FileChannel.open(
-                tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+        try (FileChannel channel =
+                FileChannel.open(tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
             ByteBuffer buffer = ByteBuffer.wrap(data);
             while (buffer.hasRemaining()) {
                 channel.write(buffer);
@@ -47,12 +47,11 @@ public final class LocalLogStore implements LogStore {
             return -1;
         }
         try (Stream<Path> files = Files.list(logDir)) {
-            return files
-                .map(file -> file.getFileName().toString())
-                .filter(name -> name.matches("\\d{20}\\.json"))
-                .mapToLong(name -> Long.parseLong(name.substring(0, 20)))
-                .max()
-                .orElse(-1);
+            return files.map(file -> file.getFileName().toString())
+                    .filter(name -> name.matches("\\d{20}\\.json"))
+                    .mapToLong(name -> Long.parseLong(name.substring(0, 20)))
+                    .max()
+                    .orElse(-1);
         }
     }
 

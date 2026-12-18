@@ -39,24 +39,20 @@ class ParquetRoundTripTest {
     @Test
     void writeThenReadThreeColumns(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("test.parquet");
-        List<Row> expected = List.of(
-            new Row(1, "alice", 9.5),
-            new Row(2, "bob", 7.25),
-            new Row(3, "carol", 8.0));
+        List<Row> expected = List.of(new Row(1, "alice", 9.5), new Row(2, "bob", 7.25), new Row(3, "carol", 8.0));
 
         // ---- write ----
         SimpleGroupFactory groups = new SimpleGroupFactory(SCHEMA);
-        try (ParquetWriter<Group> writer = ExampleParquetWriter
-                .builder(new LocalOutputFile(file))
-                .withConf(new PlainParquetConfiguration())   // non-Hadoop config
+        try (ParquetWriter<Group> writer = ExampleParquetWriter.builder(new LocalOutputFile(file))
+                .withConf(new PlainParquetConfiguration()) // non-Hadoop config
                 .withType(SCHEMA)
                 .withWriteMode(ParquetFileWriter.Mode.OVERWRITE)
                 .build()) {
             for (Row r : expected) {
                 writer.write(groups.newGroup()
-                    .append("id", r.id())
-                    .append("name", r.name())
-                    .append("score", r.score()));
+                        .append("id", r.id())
+                        .append("name", r.name())
+                        .append("score", r.score()));
             }
         }
 
@@ -67,14 +63,10 @@ class ParquetRoundTripTest {
             MessageColumnIO columnIO = new ColumnIOFactory().getColumnIO(schema);
             PageReadStore rowGroup;
             while ((rowGroup = reader.readNextRowGroup()) != null) {
-                RecordReader<Group> records =
-                    columnIO.getRecordReader(rowGroup, new GroupRecordConverter(schema));
+                RecordReader<Group> records = columnIO.getRecordReader(rowGroup, new GroupRecordConverter(schema));
                 for (long i = 0; i < rowGroup.getRowCount(); i++) {
                     Group g = records.read();
-                    actual.add(new Row(
-                        g.getLong("id", 0),
-                        g.getString("name", 0),
-                        g.getDouble("score", 0)));
+                    actual.add(new Row(g.getLong("id", 0), g.getString("name", 0), g.getDouble("score", 0)));
                 }
             }
         }

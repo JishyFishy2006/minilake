@@ -1,5 +1,6 @@
 plugins {
     java
+    id("com.diffplug.spotless")
 }
 
 repositories {
@@ -21,4 +22,12 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
     testLogging { events("passed", "failed", "skipped") }  // prints each test
+}
+
+// `./gradlew build` fails on unformatted code; `./gradlew spotlessApply` fixes it.
+spotless {
+    java {
+        removeUnusedImports()
+        palantirJavaFormat("2.103.0")
+    }
 }
