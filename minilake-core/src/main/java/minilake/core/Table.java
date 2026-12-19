@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.util.concurrent.ThreadLocalRandom;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
@@ -34,6 +35,8 @@ public final class Table {
     private final Sleeper sleeper;
     private long version;
     private static final int SUPPORTED_READER_VERSION = 1;
+    private static final int CAP = 100;
+    private static final int BASE = 10;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int RETRIES = 5;
 
@@ -119,7 +122,8 @@ public final class Table {
                     }
 
                 }
-                sleeper.sleep(10);
+                long maxDelay = getDelay(tries);
+                sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay));
                 version = next;
             }
             tries++;
@@ -197,5 +201,10 @@ public final class Table {
             {"protocol":{"minReaderVersion":1,"minWriterVersion":2}}
             {"metaData":{"id":"%s","format":{"provider":"parquet","options":{}},"schemaString":"%s","partitionColumns":[],"configuration":{},"createdTime":%s}}
             """.formatted(now, UUID.randomUUID(), schemaString, now);
+    }
+
+    static long getDelay(int tries){
+      return (long) Math.min(CAP, BASE * Math.pow(2,tries));
+
     }
 }

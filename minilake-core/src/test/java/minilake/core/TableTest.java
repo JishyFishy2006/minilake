@@ -424,7 +424,31 @@ class TableTest {
       Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
       table.append(List.of(event(1)));
       assertEquals(3, delays.size());
+    }
 
+    @Test
+    void longestDelay() throws Exception{
+      Table.create(lake, "events");
+      double longestDelay = Table.getDelay(30);
+      double shortestDelay = Table.getDelay(0);
+      assertEquals(100, longestDelay);
+      assertEquals(10, shortestDelay);
+
+
+    }
+    @Test
+    void retriesHaveExponentialJitterDelays() throws Exception{
+      Table.create(lake, "events");
+      LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+      RivalLogStore rival = new RivalLogStore(log, 3);
+      List<Long> delays = new ArrayList<>();
+      Sleeper recorder = delays::add;
+      Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
+      table.append(List.of(event(1)));
+      assertEquals(3, delays.size());
+      assertTrue(delays.get(0) >= 0 && delays.get(0) <= 10);
+      assertTrue(delays.get(1) >= 0 && delays.get(1) <= 20);
+      assertTrue(delays.get(2) >= 0 && delays.get(2) <= 40);
 
     }
     static Event event(int n) {
