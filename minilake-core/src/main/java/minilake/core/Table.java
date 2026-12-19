@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
-import java.util.concurrent.ThreadLocalRandom;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
@@ -14,10 +13,14 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
 
-/** A table of events, stored as a Delta table in its own directory inside the lake. */
+/**
+ * A table of events, stored as a Delta table in its own directory inside the lake.
+ * <p>A {@code Table} is meant for one thread, and each writer opens its own.
+ */
 public final class Table {
 
     /** The five event fields. Only the payload may be missing. */
@@ -38,7 +41,7 @@ public final class Table {
     private static final int CAP = 100;
     private static final int BASE = 10;
     private static final ObjectMapper JSON = new ObjectMapper();
-    private static final int RETRIES = 5;
+    static final int RETRIES = 100;
 
     private Table(Path dir, LogStore log, DataFiles dataFiles, long version, Sleeper sleeper) {
         this.dir = dir;
@@ -105,8 +108,11 @@ public final class Table {
                 version = version + 1;
                 return version;
             } catch (FileAlreadyExistsException e) {
+                long maxDelay = getDelay(tries);
+                sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
                 long next = log.latestVersion();
                 long localVersion = version;
+
                 while (localVersion != next) {
                     localVersion++;
                     for (String line : log.read(localVersion).lines().toList()) {
@@ -120,10 +126,7 @@ public final class Table {
                                     + " changed the metaData of table " + dir.getFileName());
                         }
                     }
-
                 }
-                long maxDelay = getDelay(tries);
-                sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay));
                 version = next;
             }
             tries++;
@@ -203,8 +206,7 @@ public final class Table {
             """.formatted(now, UUID.randomUUID(), schemaString, now);
     }
 
-    static long getDelay(int tries){
-      return (long) Math.min(CAP, BASE * Math.pow(2,tries));
-
+    static long getDelay(int tries) {
+        return (long) Math.min(CAP, BASE * Math.pow(2, tries));
     }
 }

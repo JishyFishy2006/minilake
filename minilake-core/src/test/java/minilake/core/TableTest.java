@@ -20,7 +20,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.ConcurrentModificationException;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -91,6 +93,39 @@ class TableTest {
 
         assertEquals("events: table already exists", error.getMessage());
         assertEquals(before, Files.readString(versionZero));
+    }
+
+    @Test
+    void sixteenThreadsEachWithFiftyAppendsAllHaveWritesStored() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(16);
+        Table.create(lake, "events");
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (int i = 0; i < 16; i++) {
+                int thread = i;
+                Future<Integer> future = executor.submit(() -> {
+                    latch.await();
+                    Table table = Table.open(lake, "events", new ParquetDataFiles());
+                    for (int j = 0; j < 50; j++) {
+                        int id = thread * 50 + j;
+                        table.append(List.of(event(id)));
+                    }
+                    return thread;
+                });
+                futures.add(future);
+            }
+            latch.countDown();
+            for (Future<Integer> future : futures) {
+                future.get();
+            }
+            List<Event> list = duckDbEvents();
+            Set<Event> set = new HashSet<>(list);
+            assertEquals(800, list.size());
+            assertEquals(800, set.size());
+        } finally {
+            executor.shutdown();
+        }
     }
 
     @Test
@@ -383,7 +418,7 @@ class TableTest {
     void throwsExceptionIfLosesMoreThanRetries() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        RivalLogStore rival = new RivalLogStore(log, 21);
+        RivalLogStore rival = new RivalLogStore(log, Table.RETRIES + 1);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
         assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
         assertEquals(List.of(), duckDbEvents());
@@ -415,42 +450,43 @@ class TableTest {
     }
 
     @Test
-    void retriesHaveDelays() throws Exception{
-      Table.create(lake, "events");
-      LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-      RivalLogStore rival = new RivalLogStore(log, 3);
-      List<Long> delays = new ArrayList<>();
-      Sleeper recorder = delays::add;
-      Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
-      table.append(List.of(event(1)));
-      assertEquals(3, delays.size());
+    void retriesHaveDelays() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 3);
+        List<Long> delays = new ArrayList<>();
+        Sleeper recorder = delays::add;
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
+        table.append(List.of(event(1)));
+        assertEquals(3, delays.size());
     }
 
     @Test
-    void longestDelay() throws Exception{
-      Table.create(lake, "events");
-      double longestDelay = Table.getDelay(30);
-      double shortestDelay = Table.getDelay(0);
-      assertEquals(100, longestDelay);
-      assertEquals(10, shortestDelay);
-
-
+    void longestDelay() throws Exception {
+        Table.create(lake, "events");
+        double longestDelay = Table.getDelay(30);
+        double shortestDelay = Table.getDelay(0);
+        assertEquals(100, longestDelay);
+        assertEquals(10, shortestDelay);
+        long doubleDelay = Table.getDelay(1);
+        assertEquals(20, doubleDelay);
     }
+
     @Test
-    void retriesHaveExponentialJitterDelays() throws Exception{
-      Table.create(lake, "events");
-      LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-      RivalLogStore rival = new RivalLogStore(log, 3);
-      List<Long> delays = new ArrayList<>();
-      Sleeper recorder = delays::add;
-      Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
-      table.append(List.of(event(1)));
-      assertEquals(3, delays.size());
-      assertTrue(delays.get(0) >= 0 && delays.get(0) <= 10);
-      assertTrue(delays.get(1) >= 0 && delays.get(1) <= 20);
-      assertTrue(delays.get(2) >= 0 && delays.get(2) <= 40);
-
+    void retriesHaveExponentialJitterDelays() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 3);
+        List<Long> delays = new ArrayList<>();
+        Sleeper recorder = delays::add;
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
+        table.append(List.of(event(1)));
+        assertEquals(3, delays.size());
+        assertTrue(delays.get(0) >= 0 && delays.get(0) <= 10);
+        assertTrue(delays.get(1) >= 0 && delays.get(1) <= 20);
+        assertTrue(delays.get(2) >= 0 && delays.get(2) <= 40);
     }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
