@@ -373,7 +373,7 @@ class TableTest {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
         RivalLogStore rival = new RivalLogStore(log, 3);
-        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
         long version = table.append(List.of(event(1)));
         assertEquals(List.of(event(1)), duckDbEvents());
         assertEquals(4, version);
@@ -384,7 +384,7 @@ class TableTest {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
         RivalLogStore rival = new RivalLogStore(log, 21);
-        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
         assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
         assertEquals(List.of(), duckDbEvents());
     }
@@ -393,7 +393,7 @@ class TableTest {
     void throwsExceptionIfProtocolShiftedSinceFail() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        Table table = Table.open(lake, "events", new ParquetDataFiles(), log);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
         log.create(1, """
           {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
           """);
@@ -406,7 +406,7 @@ class TableTest {
     void throwsExceptionIfMetaDataShiftedSinceFail() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        Table table = Table.open(lake, "events", new ParquetDataFiles(), log);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
         log.create(1, """
           {"metaData":{"id":"changed"}}
         """);
@@ -414,6 +414,19 @@ class TableTest {
         assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
     }
 
+    @Test
+    void retriesHaveDelays() throws Exception{
+      Table.create(lake, "events");
+      LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+      RivalLogStore rival = new RivalLogStore(log, 3);
+      List<Long> delays = new ArrayList<>();
+      Sleeper recorder = delays::add;
+      Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
+      table.append(List.of(event(1)));
+      assertEquals(3, delays.size());
+
+
+    }
     static Event event(int n) {
         return new Event(
                 "e" + n,

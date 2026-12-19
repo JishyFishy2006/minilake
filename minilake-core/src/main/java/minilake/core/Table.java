@@ -31,16 +31,18 @@ public final class Table {
     private final Path dir;
     private final LogStore log;
     private final DataFiles dataFiles;
+    private final Sleeper sleeper;
     private long version;
     private static final int SUPPORTED_READER_VERSION = 1;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int RETRIES = 5;
 
-    private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
+    private Table(Path dir, LogStore log, DataFiles dataFiles, long version, Sleeper sleeper) {
         this.dir = dir;
         this.log = log;
         this.dataFiles = dataFiles;
         this.version = version;
+        this.sleeper = sleeper;
     }
 
     /**
@@ -61,25 +63,26 @@ public final class Table {
      *
      * @throws NoSuchFileException if the table does not exist
      */
-    static Table open(Path lake, String name, DataFiles dataFiles, LogStore log) throws IOException {
+    static Table open(Path lake, String name, DataFiles dataFiles, LogStore log, Sleeper sleeper) throws IOException {
         Path dir = dir(lake, name);
         long version = log.latestVersion();
         if (version < 0) {
             throw new NoSuchFileException(name, null, "table does not exist");
         }
-        return new Table(dir, log, dataFiles, version);
+        return new Table(dir, log, dataFiles, version, sleeper);
     }
 
     public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
-        return open(lake, name, dataFiles, new LocalLogStore(dir(lake, name)));
+        return open(lake, name, dataFiles, new LocalLogStore(dir(lake, name)), Thread::sleep);
     }
 
     /**
      * Saves the events as one new data file plus one log entry that adds it to the table.
      *
      * @return the table version that now holds the events
+     * @throws InterruptedException if interrupted while waiting to retry; the batch is not saved
      */
-    public long append(List<Event> events) throws IOException {
+    public long append(List<Event> events) throws IOException, InterruptedException {
         if (events.isEmpty()) {
             throw new IllegalArgumentException("A batch needs at least one event");
         }
@@ -114,7 +117,9 @@ public final class Table {
                                     + " changed the metaData of table " + dir.getFileName());
                         }
                     }
+
                 }
+                sleeper.sleep(10);
                 version = next;
             }
             tries++;
