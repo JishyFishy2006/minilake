@@ -492,6 +492,32 @@ class TableTest {
         assertTrue(delays.get(1) >= 0 && delays.get(1) <= 20);
         assertTrue(delays.get(2) >= 0 && delays.get(2) <= 40);
     }
+    
+    @Test
+    void fourProcessesCanRetrySeparately() throws Exception{
+      Table.create(lake, "events");
+      String classpath = System.getProperty("java.class.path");
+      List<Process> processes = new ArrayList<>(); 
+
+      for(int i = 0; i < 4; i ++){
+        int writer = i;
+        ProcessBuilder builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin",
+     "java").toString(), "-cp", classpath,
+            AppendProcess.class.getName(), lake.toString(), String.valueOf(writer));
+        builder.inheritIO();
+        Process process = builder.start();
+        processes.add(process);
+      }
+      for (Process process: processes){
+        assertEquals(0, process.waitFor());
+      }
+      List<Event> list = duckDbEvents();
+      Set<Event> set = new HashSet<>(list);
+      assertEquals(200, list.size());
+      assertEquals(200, set.size());
+      assertEquals(200, new LocalLogStore(lake.resolve("events")).latestVersion());
+
+    }
 
     static Event event(int n) {
         return new Event(
