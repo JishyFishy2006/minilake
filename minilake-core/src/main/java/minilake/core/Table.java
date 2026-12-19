@@ -41,7 +41,8 @@ public final class Table {
     private static final int CAP = 100;
     private static final int BASE = 10;
     private static final ObjectMapper JSON = new ObjectMapper();
-    static final int RETRIES = 100;
+    // A time budget: with CAP, a writer gives up after about 20 seconds of waiting.
+    static final int RETRIES = 200;
 
     private Table(Path dir, LogStore log, DataFiles dataFiles, long version, Sleeper sleeper) {
         this.dir = dir;
@@ -87,7 +88,8 @@ public final class Table {
      *
      * @return the table version that now holds the events
      * @throws InterruptedException if interrupted while waiting to retry; the batch is not saved
-     * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row; the batch is not saved
+     * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row,
+     *     after up to about 20 seconds of waiting; the batch is not saved
      * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
      */
     public long append(List<Event> events) throws IOException, InterruptedException {
@@ -123,7 +125,6 @@ public final class Table {
                             throw new IllegalStateException("Batch not saved: version " + localVersion
                                     + " changed the protocol of table " + dir.getFileName());
                         } else if (node.has("metaData")) {
-
                             throw new IllegalStateException("Batch not saved: version " + localVersion
                                     + " changed the metaData of table " + dir.getFileName());
                         }

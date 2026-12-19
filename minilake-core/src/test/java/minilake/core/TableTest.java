@@ -469,7 +469,6 @@ class TableTest {
 
     @Test
     void longestDelay() throws Exception {
-        Table.create(lake, "events");
         double longestDelay = Table.getDelay(30);
         double shortestDelay = Table.getDelay(0);
         assertEquals(100, longestDelay);
