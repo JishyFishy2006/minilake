@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -18,12 +20,16 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.ConcurrentModificationException;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.LongStream;
 import minilake.parquet.ParquetDataFiles;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
@@ -89,6 +95,44 @@ class TableTest {
 
         assertEquals("events: table already exists", error.getMessage());
         assertEquals(before, Files.readString(versionZero));
+    }
+
+    @Test
+    void sixteenThreadsEachWithFiftyAppendsAllHaveWritesStored() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(16);
+        Table.create(lake, "events");
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            List<Future<List<Long>>> futures = new ArrayList<>();
+            for (int i = 0; i < 16; i++) {
+                int thread = i;
+                Future<List<Long>> future = executor.submit(() -> {
+                    latch.await();
+                    Table table = Table.open(lake, "events", new ParquetDataFiles());
+                    List<Long> versions = new ArrayList<>();
+                    for (int j = 0; j < 50; j++) {
+                        int id = thread * 50 + j;
+                        versions.add(table.append(List.of(event(id))));
+                    }
+                    return versions;
+                });
+                futures.add(future);
+            }
+            latch.countDown();
+            List<Long> versions = new ArrayList<>();
+            for (Future<List<Long>> future : futures) {
+                versions.addAll(future.get());
+            }
+            assertEquals(
+                    LongStream.rangeClosed(1, 800).boxed().toList(),
+                    versions.stream().sorted().toList());
+            List<Event> list = duckDbEvents();
+            Set<Event> set = new HashSet<>(list);
+            assertEquals(800, list.size());
+            assertEquals(800, set.size());
+        } finally {
+            executor.shutdown();
+        }
     }
 
     @Test
@@ -353,6 +397,153 @@ class TableTest {
         assertTrue(entry.contains("\"stats\":\"{\\\"numRecords\\\":3}\""), entry);
     }
 
+    @Test
+    void aWriterThatLosesTheRaceStillSavesItsBatch() throws Exception {
+        Table.create(lake, "events");
+        Table table1 = Table.open(lake, "events", new ParquetDataFiles());
+        Table table2 = Table.open(lake, "events", new ParquetDataFiles());
+        long version1 = table1.append(List.of(event(1), event(2), event(3)));
+        long version2 = table2.append(List.of(event(4), event(5), event(6)));
+        List<Event> read = duckDbEvents();
+        assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), read);
+        assertEquals(1, version1);
+        assertEquals(2, version2);
+    }
+
+    @Test
+    void aWriterStillSavesBatchAfterLosingMoreThanOnce() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 3);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
+        long version = table.append(List.of(event(1)));
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(4, version);
+    }
+
+    @Test
+    void throwsExceptionIfLosesMoreThanRetries() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, Table.RETRIES + 1);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
+        assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
+        assertEquals(List.of(), duckDbEvents());
+    }
+
+    @Test
+    void throwsExceptionIfProtocolShiftedSinceFail() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
+        log.create(1, """
+          {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
+          """);
+        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+        assertEquals(1, log.latestVersion());
+    }
+
+    @Test
+    void throwsExceptionIfMetaDataShiftedSinceFail() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
+        log.create(1, """
+          {"metaData":{"id":"changed"}}
+        """);
+
+        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+    }
+
+    @Test
+    void retriesHaveDelays() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 3);
+        List<Long> delays = new ArrayList<>();
+        Sleeper recorder = delays::add;
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
+        table.append(List.of(event(1)));
+        assertEquals(3, delays.size());
+    }
+
+    @Test
+    void longestDelay() throws Exception {
+        double longestDelay = Table.getDelay(30);
+        double shortestDelay = Table.getDelay(0);
+        assertEquals(100, longestDelay);
+        assertEquals(10, shortestDelay);
+        long doubleDelay = Table.getDelay(1);
+        assertEquals(20, doubleDelay);
+    }
+
+    @Test
+    void retriesHaveExponentialJitterDelays() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        RivalLogStore rival = new RivalLogStore(log, 3);
+        List<Long> delays = new ArrayList<>();
+        Sleeper recorder = delays::add;
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
+        table.append(List.of(event(1)));
+        assertEquals(3, delays.size());
+        assertTrue(delays.get(0) >= 0 && delays.get(0) <= 10);
+        assertTrue(delays.get(1) >= 0 && delays.get(1) <= 20);
+        assertTrue(delays.get(2) >= 0 && delays.get(2) <= 40);
+    }
+
+    @Test
+    void fourProcessesCanRetrySeparately() throws Exception {
+        Table.create(lake, "events");
+        String classpath = System.getProperty("java.class.path");
+        List<Process> processes = new ArrayList<>();
+
+        for (int i = 0; i < 4; i++) {
+            int writer = i;
+            ProcessBuilder builder = new ProcessBuilder(
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-cp",
+                    classpath,
+                    AppendProcess.class.getName(),
+                    lake.toString(),
+                    String.valueOf(writer));
+            builder.inheritIO();
+            Process process = builder.start();
+            processes.add(process);
+        }
+        for (Process process : processes) {
+            assertEquals(0, process.waitFor());
+        }
+        List<Event> list = duckDbEvents();
+        Set<Event> set = new HashSet<>(list);
+        assertEquals(200, list.size());
+        assertEquals(200, set.size());
+        assertEquals(200, new LocalLogStore(lake.resolve("events")).latestVersion());
+    }
+
+    @Test
+    void aRetryReadsTheLogAfterItsWaitNotBefore() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        List<Long> delays = new ArrayList<>();
+        // Another writer commits during the first wait, so a version read before the wait is already taken.
+        Sleeper commitsWhileWeWait = delay -> {
+            delays.add(delay);
+            if (delays.size() == 1) {
+                try {
+                    log.create(2, "{\"commitInfo\":{}}\n");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        };
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), new RivalLogStore(log, 1), commitsWhileWeWait);
+
+        assertEquals(3, table.append(List.of(event(1))));
+        assertEquals(1, delays.size());
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
@@ -378,6 +569,35 @@ class TableTest {
             }
         }
         return events;
+    }
+    /** A log where a rival takes the version first, a set number of times. */
+    static class RivalLogStore implements LogStore {
+        private final LogStore real;
+        private int rivalsLeft;
+
+        RivalLogStore(LogStore real, int rivals) {
+            this.real = real;
+            this.rivalsLeft = rivals;
+        }
+
+        @Override
+        public void create(long version, String content) throws IOException {
+            if (rivalsLeft > 0) {
+                rivalsLeft--;
+                real.create(version, "{\"commitInfo\":{}}\n"); // the rival gets there first
+            }
+            real.create(version, content); // so this one fails
+        }
+
+        @Override
+        public long latestVersion() throws IOException {
+            return real.latestVersion();
+        }
+
+        @Override
+        public String read(long version) throws IOException {
+            return real.read(version);
+        }
     }
 
     String scan() {

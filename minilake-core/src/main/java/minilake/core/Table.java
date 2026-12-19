@@ -8,14 +8,19 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.ConcurrentModificationException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
 
-/** A table of events, stored as a Delta table in its own directory inside the lake. */
+/**
+ * A table of events, stored as a Delta table in its own directory inside the lake.
+ * <p>A {@code Table} is meant for one thread, and each writer opens its own.
+ */
 public final class Table {
 
     /** The five event fields. Only the payload may be missing. */
@@ -30,15 +35,21 @@ public final class Table {
     private final Path dir;
     private final LogStore log;
     private final DataFiles dataFiles;
+    private final Sleeper sleeper;
     private long version;
     private static final int SUPPORTED_READER_VERSION = 1;
+    private static final int CAP = 100;
+    private static final int BASE = 10;
     private static final ObjectMapper JSON = new ObjectMapper();
+    // A time budget: with CAP, a writer gives up after about 20 seconds of waiting.
+    static final int RETRIES = 200;
 
-    private Table(Path dir, LogStore log, DataFiles dataFiles, long version) {
+    private Table(Path dir, LogStore log, DataFiles dataFiles, long version, Sleeper sleeper) {
         this.dir = dir;
         this.log = log;
         this.dataFiles = dataFiles;
         this.version = version;
+        this.sleeper = sleeper;
     }
 
     /**
@@ -59,23 +70,29 @@ public final class Table {
      *
      * @throws NoSuchFileException if the table does not exist
      */
-    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
+    static Table open(Path lake, String name, DataFiles dataFiles, LogStore log, Sleeper sleeper) throws IOException {
         Path dir = dir(lake, name);
-        LogStore log = new LocalLogStore(dir);
-        // shortcut: assumes this is the only writer. #9 handles others committing first.
         long version = log.latestVersion();
         if (version < 0) {
             throw new NoSuchFileException(name, null, "table does not exist");
         }
-        return new Table(dir, log, dataFiles, version);
+        return new Table(dir, log, dataFiles, version, sleeper);
+    }
+
+    public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
+        return open(lake, name, dataFiles, new LocalLogStore(dir(lake, name)), Thread::sleep);
     }
 
     /**
      * Saves the events as one new data file plus one log entry that adds it to the table.
      *
      * @return the table version that now holds the events
+     * @throws InterruptedException if interrupted while waiting to retry; the batch is not saved
+     * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row,
+     *     after up to about 20 seconds of waiting; the batch is not saved
+     * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
      */
-    public long append(List<Event> events) throws IOException {
+    public long append(List<Event> events) throws IOException, InterruptedException {
         if (events.isEmpty()) {
             throw new IllegalArgumentException("A batch needs at least one event");
         }
@@ -84,11 +101,42 @@ public final class Table {
         dataFiles.write(dir.resolve(file), events);
 
         long now = System.currentTimeMillis();
-        log.create(version + 1, """
-            {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
-            {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
-            """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size()));
-        return ++version;
+        String logString = """
+              {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
+              {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
+              """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size());
+        int tries = 0;
+        while (tries < RETRIES) {
+            try {
+                log.create(version + 1, logString);
+                version = version + 1;
+                return version;
+            } catch (FileAlreadyExistsException e) {
+                long maxDelay = getDelay(tries);
+                sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
+                long next = log.latestVersion();
+                long localVersion = version;
+
+                while (localVersion != next) {
+                    localVersion++;
+                    for (String line : log.read(localVersion).lines().toList()) {
+                        JsonNode node = JSON.readTree(line);
+                        if (node.has("protocol")) {
+                            throw new IllegalStateException("Batch not saved: version " + localVersion
+                                    + " changed the protocol of table " + dir.getFileName());
+                        } else if (node.has("metaData")) {
+                            throw new IllegalStateException("Batch not saved: version " + localVersion
+                                    + " changed the metaData of table " + dir.getFileName());
+                        }
+                    }
+                }
+                version = next;
+            }
+            tries++;
+        }
+
+        throw new ConcurrentModificationException(
+                "Batch not saved: lost " + RETRIES + " races in a row on table " + dir.getFileName());
     }
     /**
      * Reads the table as of the latest version this object has seen.
@@ -159,5 +207,9 @@ public final class Table {
             {"protocol":{"minReaderVersion":1,"minWriterVersion":2}}
             {"metaData":{"id":"%s","format":{"provider":"parquet","options":{}},"schemaString":"%s","partitionColumns":[],"configuration":{},"createdTime":%s}}
             """.formatted(now, UUID.randomUUID(), schemaString, now);
+    }
+
+    static long getDelay(int tries) {
+        return (long) Math.min(CAP, BASE * Math.pow(2, tries));
     }
 }
