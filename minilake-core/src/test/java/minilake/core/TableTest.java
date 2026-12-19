@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.LongStream;
 import minilake.parquet.ParquetDataFiles;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
@@ -101,24 +102,29 @@ class TableTest {
         Table.create(lake, "events");
         try {
             CountDownLatch latch = new CountDownLatch(1);
-            List<Future<Integer>> futures = new ArrayList<>();
+            List<Future<List<Long>>> futures = new ArrayList<>();
             for (int i = 0; i < 16; i++) {
                 int thread = i;
-                Future<Integer> future = executor.submit(() -> {
+                Future<List<Long>> future = executor.submit(() -> {
                     latch.await();
                     Table table = Table.open(lake, "events", new ParquetDataFiles());
+                    List<Long> versions = new ArrayList<>();
                     for (int j = 0; j < 50; j++) {
                         int id = thread * 50 + j;
-                        table.append(List.of(event(id)));
+                        versions.add(table.append(List.of(event(id))));
                     }
-                    return thread;
+                    return versions;
                 });
                 futures.add(future);
             }
             latch.countDown();
-            for (Future<Integer> future : futures) {
-                future.get();
+            List<Long> versions = new ArrayList<>();
+            for (Future<List<Long>> future : futures) {
+                versions.addAll(future.get());
             }
+            assertEquals(
+                    LongStream.rangeClosed(1, 800).boxed().toList(),
+                    versions.stream().sorted().toList());
             List<Event> list = duckDbEvents();
             Set<Event> set = new HashSet<>(list);
             assertEquals(800, list.size());
