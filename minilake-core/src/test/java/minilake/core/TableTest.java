@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -519,6 +520,28 @@ class TableTest {
         assertEquals(200, list.size());
         assertEquals(200, set.size());
         assertEquals(200, new LocalLogStore(lake.resolve("events")).latestVersion());
+    }
+
+    @Test
+    void aRetryReadsTheLogAfterItsWaitNotBefore() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        List<Long> delays = new ArrayList<>();
+        // Another writer commits during the first wait, so a version read before the wait is already taken.
+        Sleeper commitsWhileWeWait = delay -> {
+            delays.add(delay);
+            if (delays.size() == 1) {
+                try {
+                    log.create(2, "{\"commitInfo\":{}}\n");
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }
+        };
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), new RivalLogStore(log, 1), commitsWhileWeWait);
+
+        assertEquals(3, table.append(List.of(event(1))));
+        assertEquals(1, delays.size());
     }
 
     static Event event(int n) {
