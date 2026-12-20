@@ -79,7 +79,9 @@ public final class Table {
         if (version < 0) {
             throw new NoSuchFileException(name, null, "table does not exist");
         }
-        return new Table(dir, log, dataFiles, version, sleeper);
+        Table table = new Table(dir, log, dataFiles, version, sleeper);
+        table.fillBatchNumbers(0, version);
+        return table;
     }
 
     public static Table open(Path lake, String name, DataFiles dataFiles) throws IOException {
@@ -203,6 +205,19 @@ public final class Table {
             events.addAll(dataFiles.read(dir.resolve(file)));
         }
         return events;
+    }
+
+    private void fillBatchNumbers(long hasSeen, long asOf) throws IOException {
+        for (long i = hasSeen; i <= asOf; i++) {
+            for (String line : log.read(i).lines().toList()) {
+                JsonNode node = JSON.readTree(line);
+                if (node.has("txn")) {
+                    String sender = node.get("txn").get("appId").asText();
+                    Long batchNumber = node.get("txn").get("version").asLong();
+                    mostRecentSendersBatchNumber.put(sender, batchNumber);
+                }
+            }
+        }
     }
 
     /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */
