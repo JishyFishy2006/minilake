@@ -762,6 +762,41 @@ class TableTest {
         return db;
     }
 
+    @Test
+    void aCatchUpBeforeAGapStopsAtAChangeOfTheTablesRules() throws Exception {
+        Table.create(lake, "events");
+        Table behind = Table.open(lake, "events", new ParquetDataFiles());
+        Table.open(lake, "events", new ParquetDataFiles()).append("billing", 1, List.of(event(1)));
+        changeMetaData(2);
+
+        // Batch 2 looks like a gap to the table that is behind, and is valid once it has caught up.
+        assertThrows(IllegalStateException.class, () -> behind.append("billing", 2, List.of(event(2))));
+        assertEquals(2, new LocalLogStore(lake.resolve("events")).latestVersion());
+    }
+
+    @Test
+    void aBatchAWinnerSavedIsReportedAsSavedEvenIfTheRulesChangedLater() throws Exception {
+        Table.create(lake, "events");
+        Table behind = Table.open(lake, "events", new ParquetDataFiles());
+        Table.open(lake, "events", new ParquetDataFiles()).append("billing", 1, List.of(event(1)));
+        changeMetaData(2);
+
+        assertEquals(new AppendResult.AlreadySaved(), behind.append("billing", 1, List.of(event(1))));
+    }
+
+    @Test
+    void aNullSenderIsRejectedAndNothingIsWritten() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+
+        assertThrows(NullPointerException.class, () -> table.append(null, 1, List.of(event(1))));
+        assertEquals(0, new LocalLogStore(lake.resolve("events")).latestVersion());
+    }
+
+    private void changeMetaData(long version) throws IOException {
+        new LocalLogStore(lake.resolve("events")).create(version, "{\"metaData\":{}}\n");
+    }
+
     private static long saved(AppendResult result) {
         return assertInstanceOf(AppendResult.Saved.class, result).version();
     }

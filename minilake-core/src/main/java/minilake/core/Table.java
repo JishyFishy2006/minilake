@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -80,7 +81,7 @@ public final class Table {
             throw new NoSuchFileException(name, null, "table does not exist");
         }
         Table table = new Table(dir, log, dataFiles, version, sleeper);
-        table.fillBatchNumbers(0, version);
+        table.readEntries(0, version);
         return table;
     }
 
@@ -91,16 +92,18 @@ public final class Table {
     /**
      * Saves the events as one new data file plus one log entry that adds it to the table.
      *
-     * @return if the append was saved or already Saved, if just saved also returns version #
+     * @return {@link AppendResult.Saved} with the new table version, or {@link AppendResult.AlreadySaved}
      * @throws InterruptedException if interrupted while waiting to retry; the batch is not saved
      * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row,
      *     after up to about 20 seconds of waiting; the batch is not saved
      * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
+     * @throws NullPointerException if the sender is null
      * @throws IllegalArgumentException if a batch is empty or batchNumber <= 0
      * @throws GapException if a BatchNumber is given as an argument for a given number that causes batch numbers to be skipped
      */
     public AppendResult append(String sender, long batchNumber, List<Event> events)
             throws IOException, InterruptedException {
+        Objects.requireNonNull(sender, "sender");
         if (events.isEmpty()) {
             throw new IllegalArgumentException("A batch needs at least one event");
         }
@@ -108,20 +111,23 @@ public final class Table {
         if (batchNumber <= 0L) {
             throw new IllegalArgumentException("A batch number must be a positive integer greater than 0");
         }
-        String file = UUID.randomUUID() + ".parquet";
-        // The map may be behind, so catch up before calling this a gap.
+        // This table may be behind, so catch up before calling this a gap.
+        String change = null;
         if (batchNumber > mostRecentSendersBatchNumber.getOrDefault(sender, 0L) + 1) {
-            long next = log.latestVersion();
-            fillBatchNumbers(version + 1, next);
-            version = next;
+            change = catchUp();
         }
         long latest = mostRecentSendersBatchNumber.getOrDefault(sender, 0L);
         if (batchNumber <= latest) {
             return new AppendResult.AlreadySaved();
         }
+        if (change != null) {
+            throw new IllegalStateException(change);
+        }
         if (batchNumber > latest + 1) {
             throw new GapException(sender, batchNumber, latest + 1);
         }
+        // Until the log entry exists, the file is not part of the table, so a failure in between hides it.
+        String file = UUID.randomUUID() + ".parquet";
         dataFiles.write(dir.resolve(file), events);
 
         long now = System.currentTimeMillis();
@@ -147,26 +153,12 @@ public final class Table {
             } catch (FileAlreadyExistsException e) {
                 long maxDelay = getDelay(tries);
                 sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
-                long next = log.latestVersion();
-                long localVersion = version;
-
-                while (localVersion != next) {
-                    localVersion++;
-                    for (String line : log.read(localVersion).lines().toList()) {
-                        JsonNode node = JSON.readTree(line);
-                        if (node.has("protocol")) {
-                            throw new IllegalStateException("Batch not saved: version " + localVersion
-                                    + " changed the protocol of table " + dir.getFileName());
-                        } else if (node.has("metaData")) {
-                            throw new IllegalStateException("Batch not saved: version " + localVersion
-                                    + " changed the metaData of table " + dir.getFileName());
-                        }
-                    }
-                }
-                fillBatchNumbers(version + 1, next);
-                version = next;
+                change = catchUp();
                 if (batchNumber <= mostRecentSendersBatchNumber.getOrDefault(sender, 0L)) {
                     return new AppendResult.AlreadySaved();
+                }
+                if (change != null) {
+                    throw new IllegalStateException(change);
                 }
             }
             tries++;
@@ -226,17 +218,42 @@ public final class Table {
         return events;
     }
 
-    private void fillBatchNumbers(long hasSeen, long asOf) throws IOException {
-        for (long i = hasSeen; i <= asOf; i++) {
+    /**
+     * Reads the entries this table has not seen. If one changed the table's rules, the version stays where it was,
+     * so a later append cannot commit past that change.
+     *
+     * @return why nothing more can be appended, or null
+     */
+    private String catchUp() throws IOException {
+        long next = log.latestVersion();
+        String change = readEntries(version + 1, next);
+        if (change == null) {
+            version = next;
+        }
+        return change;
+    }
+
+    /**
+     * Records the batch numbers in the log entries from {@code first} to {@code last}.
+     *
+     * @return a description of the first change to the protocol or metaData among them, or null
+     */
+    private String readEntries(long first, long last) throws IOException {
+        String change = null;
+        for (long i = first; i <= last; i++) {
             for (String line : log.read(i).lines().toList()) {
                 JsonNode node = JSON.readTree(line);
                 if (node.has("txn")) {
-                    String sender = node.get("txn").get("appId").asText();
-                    Long batchNumber = node.get("txn").get("version").asLong();
-                    mostRecentSendersBatchNumber.put(sender, batchNumber);
+                    JsonNode txn = node.get("txn");
+                    mostRecentSendersBatchNumber.put(
+                            txn.get("appId").asText(), txn.get("version").asLong());
+                } else if (change == null && (node.has("protocol") || node.has("metaData"))) {
+                    change = "Batch not saved: version " + i + " changed the "
+                            + (node.has("protocol") ? "protocol" : "metaData") + " of table " + dir.getFileName();
                 }
             }
         }
+        return change;
     }
 
     /** The table's directory. The name becomes a directory, so something like "../other" must not escape the lake. */
