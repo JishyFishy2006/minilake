@@ -107,6 +107,19 @@ public final class Table {
             return new AppendResult.AlreadySaved();
         }
         String file = UUID.randomUUID() + ".parquet";
+        // The map may be behind, so catch up before calling this a gap.
+        if (batchNumber > mostRecentSendersBatchNumber.getOrDefault(sender, 0L) + 1) {
+            long next = log.latestVersion();
+            fillBatchNumbers(version + 1, next);
+            version = next;
+        }
+        long latest = mostRecentSendersBatchNumber.getOrDefault(sender, 0L);
+        if (batchNumber <= latest) {
+            return new AppendResult.AlreadySaved();
+        }
+        if (batchNumber > latest + 1) {
+            throw new GapException(sender, batchNumber, latest + 1);
+        }
         dataFiles.write(dir.resolve(file), events);
 
         long now = System.currentTimeMillis();

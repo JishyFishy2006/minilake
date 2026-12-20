@@ -616,6 +616,29 @@ class TableTest {
         assertEquals(new AppendResult.Saved(4), next);
     }
 
+    @Test
+    void aSkippedBatchNumberIsRejected() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append("billing", 1, List.of(event(1)));
+        var error = assertThrows(GapException.class, () -> table.append("billing", 5, List.of(event(2))));
+        assertEquals(2L, error.expected());
+        assertEquals(List.of(event(1)), table.read());
+    }
+
+    @Test
+    void batchNumberSkipCheckWorksWithMultipleTableInstances() throws Exception {
+        Table.create(lake, "events");
+        Table firstWriter = Table.open(lake, "events", new ParquetDataFiles());
+        Table secondWriter = Table.open(lake, "events", new ParquetDataFiles());
+        firstWriter.append("billing", 1, List.of(event(1)));
+        firstWriter.append("billing", 2, List.of(event(1)));
+        AppendResult secondWrite = secondWriter.append("billing", 3, List.of(event(2)));
+        assertEquals(new AppendResult.Saved(3), secondWrite);
+        var error = assertThrows(GapException.class, () -> firstWriter.append("billing", 5, List.of(event(1))));
+        assertEquals(4L, error.expected());
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
