@@ -647,6 +647,18 @@ class TableTest {
         assertThrows(IllegalArgumentException.class, () -> table.append("billing", -12, List.of(event(1))));
     }
 
+    @Test
+    void twoSendersCanUseSameBatchNumbers() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append("billing", 1, List.of(event(1)));
+        table.append("savings", 1, List.of(event(2)));
+        assertEquals(List.of(event(1), event(2)), duckDbEvents());
+        Table table2 = Table.open(lake, "events", new ParquetDataFiles());
+        assertEquals(new AppendResult.AlreadySaved(), table2.append("billing", 1, List.of(event(1))));
+        assertEquals(new AppendResult.AlreadySaved(), table2.append("savings", 1, List.of(event(1))));
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
