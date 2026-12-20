@@ -96,6 +96,8 @@ public final class Table {
      * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row,
      *     after up to about 20 seconds of waiting; the batch is not saved
      * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
+     * @throws IllegalArgumentException if a batch is empty or batchNumber <= 0
+     * @throws GapException if a BatchNumber is given as an argument for a given number that causes batch numbers to be skipped
      */
     public AppendResult append(String sender, long batchNumber, List<Event> events)
             throws IOException, InterruptedException {
