@@ -592,6 +592,30 @@ class TableTest {
         assertEquals(List.of(event(1)), tableThird.read());
     }
 
+    @Test
+    void ifTwoWritersWriteSameBatchStoredOnce() throws Exception {
+        Table.create(lake, "events");
+        Table firstWriter = Table.open(lake, "events", new ParquetDataFiles());
+        Table secondWriter = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult firstWrite = firstWriter.append("billing", 1, List.of(event(1)));
+        AppendResult secondWrite = secondWriter.append("billing", 1, List.of(event(1)));
+        assertEquals(new AppendResult.Saved(1), firstWrite);
+        assertEquals(new AppendResult.AlreadySaved(), secondWrite);
+    }
+
+    @Test
+    void storesSendersBatchNumbersNotVersions() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append("billing", 1, List.of(event(1)));
+        table.append("billing", 2, List.of(event(2)));
+        table.append("agent", 1, List.of(event(3))); // lands in version 3
+
+        AppendResult next = table.append("agent", 2, List.of(event(4)));
+
+        assertEquals(new AppendResult.Saved(4), next);
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,

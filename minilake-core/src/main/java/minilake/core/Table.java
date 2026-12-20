@@ -127,7 +127,7 @@ public final class Table {
             try {
                 log.create(version + 1, logString);
                 version = version + 1;
-                mostRecentSendersBatchNumber.put(sender, version);
+                mostRecentSendersBatchNumber.put(sender, batchNumber);
                 return new AppendResult.Saved(version);
             } catch (FileAlreadyExistsException e) {
                 long maxDelay = getDelay(tries);
@@ -148,7 +148,11 @@ public final class Table {
                         }
                     }
                 }
+                fillBatchNumbers(version + 1, next);
                 version = next;
+                if (batchNumber <= mostRecentSendersBatchNumber.getOrDefault(sender, 0L)) {
+                    return new AppendResult.AlreadySaved();
+                }
             }
             tries++;
         }
