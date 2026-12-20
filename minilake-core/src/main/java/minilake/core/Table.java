@@ -108,10 +108,6 @@ public final class Table {
         if (batchNumber <= 0L) {
             throw new IllegalArgumentException("A batch number must be a positive integer greater than 0");
         }
-        // Until the log entry exists, the file is not part of the table, so a failure in between hides it.
-        if (batchNumber <= mostRecentSendersBatchNumber.getOrDefault(sender, 0L)) {
-            return new AppendResult.AlreadySaved();
-        }
         String file = UUID.randomUUID() + ".parquet";
         // The map may be behind, so catch up before calling this a gap.
         if (batchNumber > mostRecentSendersBatchNumber.getOrDefault(sender, 0L) + 1) {
