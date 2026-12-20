@@ -659,6 +659,39 @@ class TableTest {
         assertEquals(new AppendResult.AlreadySaved(), table2.append("savings", 1, List.of(event(1))));
     }
 
+    @Test
+    void fourThreadsSendingSameBatchesOnlyOneWrites() throws Exception {
+        Table.create(lake, "events");
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            List<Future<AppendResult>> futures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                int id = i;
+                Future<AppendResult> future = executor.submit(() -> {
+                    latch.await();
+                    return Table.open(lake, "events", new ParquetDataFiles()).append("billing", 1, List.of(event(id)));
+                });
+                futures.add(future);
+            }
+            latch.countDown();
+            int successes = 0;
+            int failures = 0;
+            for (Future<AppendResult> future : futures) {
+                if (future.get().equals(new AppendResult.AlreadySaved())) {
+                    failures += 1;
+                } else if (future.get().equals(new AppendResult.Saved(1))) {
+                    successes += 1;
+                }
+            }
+            assertEquals(1, successes);
+            assertEquals(3, failures);
+            assertEquals(1, duckDbEvents().size());
+        } finally {
+            executor.shutdown();
+        }
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
