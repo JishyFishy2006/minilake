@@ -639,6 +639,14 @@ class TableTest {
         assertEquals(4L, error.expected());
     }
 
+    @Test
+    void batchNumbersFailIfZeroOrBelow() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        assertThrows(IllegalArgumentException.class, () -> table.append("billing", 0, List.of(event(1))));
+        assertThrows(IllegalArgumentException.class, () -> table.append("billing", -12, List.of(event(1))));
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
