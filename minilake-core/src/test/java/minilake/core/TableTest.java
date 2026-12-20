@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -555,6 +556,40 @@ class TableTest {
         assertEquals(new AppendResult.AlreadySaved(), secondTry);
         assertEquals(new AppendResult.Saved(1), firstTry);
         assertEquals(List.of(event(1)), table.read());
+    }
+
+    @Test
+    void senderAndBatchNumberWrittenInLog() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        String sender = """
+        bil"ling
+        """;
+        ObjectMapper JSON = new ObjectMapper();
+        table.append(sender, 1, List.of(event(1)));
+        int found = 0;
+        for (String line : Files.readAllLines(lake.resolve("events/_delta_log/00000000000000000001.json"))) {
+            JsonNode node = JSON.readTree(line);
+            if (node.has("txn")) {
+                assertEquals(sender, node.get("txn").get("appId").asText());
+                found = 1;
+            }
+        }
+        assertEquals(1, found);
+    }
+
+    @Test
+    void sameBatchSentTwiceStoredOnceEvenThroughTableOpenAndClose() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult firstTry = table.append("billing", 1, List.of(event(1)));
+        Table tableSecond = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult secondTry = tableSecond.append("billing", 1, List.of(event(2)));
+        assertEquals(new AppendResult.AlreadySaved(), secondTry);
+        assertEquals(new AppendResult.Saved(1), firstTry);
+        assertEquals(List.of(event(1)), table.read());
+        Table tableThird = Table.open(lake, "events", new ParquetDataFiles());
+        assertEquals(List.of(event(1)), tableThird.read());
     }
 
     static Event event(int n) {

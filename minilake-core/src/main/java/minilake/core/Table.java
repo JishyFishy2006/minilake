@@ -111,7 +111,15 @@ public final class Table {
         String logString = """
               {"commitInfo":{"timestamp":%s,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"minilake"}}
               {"add":{"path":"%s","partitionValues":{},"size":%s,"modificationTime":%s,"dataChange":true,"stats":"{\\"numRecords\\":%s}"}}
-              """.formatted(now, file, Files.size(dir.resolve(file)), now, events.size());
+              {"txn":{"appId":%s,"version":%s}}
+              """.formatted(
+                        now,
+                        file,
+                        Files.size(dir.resolve(file)),
+                        now,
+                        events.size(),
+                        JSON.writeValueAsString(sender),
+                        batchNumber);
         int tries = 0;
         while (tries < RETRIES) {
             try {
