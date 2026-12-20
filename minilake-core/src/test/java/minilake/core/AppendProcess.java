@@ -12,7 +12,7 @@ class AppendProcess {
         Table table = Table.open(lake, "events", new ParquetDataFiles());
         for (int i = 0; i < 50; i++) {
             int id = writer * 50 + i;
-            table.append(List.of(TableTest.event(id)));
+            table.append("writer-" + writer, i + 1, List.of(TableTest.event(id)));
         }
     }
 }

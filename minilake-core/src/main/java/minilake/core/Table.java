@@ -9,8 +9,10 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.ConcurrentModificationException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
@@ -37,6 +39,7 @@ public final class Table {
     private final DataFiles dataFiles;
     private final Sleeper sleeper;
     private long version;
+    private final Map<String, Long> mostRecentSendersBatchNumber = new HashMap<>();
     private static final int SUPPORTED_READER_VERSION = 1;
     private static final int CAP = 100;
     private static final int BASE = 10;
@@ -86,17 +89,21 @@ public final class Table {
     /**
      * Saves the events as one new data file plus one log entry that adds it to the table.
      *
-     * @return the table version that now holds the events
+     * @return if the append was saved or already Saved, if just saved also returns version #
      * @throws InterruptedException if interrupted while waiting to retry; the batch is not saved
      * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row,
      *     after up to about 20 seconds of waiting; the batch is not saved
      * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
      */
-    public long append(List<Event> events) throws IOException, InterruptedException {
+    public AppendResult append(String sender, long batchNumber, List<Event> events)
+            throws IOException, InterruptedException {
         if (events.isEmpty()) {
             throw new IllegalArgumentException("A batch needs at least one event");
         }
         // Until the log entry exists, the file is not part of the table, so a failure in between hides it.
+        if (batchNumber <= mostRecentSendersBatchNumber.getOrDefault(sender, 0L)) {
+            return new AppendResult.AlreadySaved();
+        }
         String file = UUID.randomUUID() + ".parquet";
         dataFiles.write(dir.resolve(file), events);
 
@@ -110,7 +117,8 @@ public final class Table {
             try {
                 log.create(version + 1, logString);
                 version = version + 1;
-                return version;
+                mostRecentSendersBatchNumber.put(sender, version);
+                return new AppendResult.Saved(version);
             } catch (FileAlreadyExistsException e) {
                 long maxDelay = getDelay(tries);
                 sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
