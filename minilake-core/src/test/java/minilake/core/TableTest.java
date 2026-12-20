@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -106,13 +107,14 @@ class TableTest {
             List<Future<List<Long>>> futures = new ArrayList<>();
             for (int i = 0; i < 16; i++) {
                 int thread = i;
+                int writer = i;
                 Future<List<Long>> future = executor.submit(() -> {
                     latch.await();
                     Table table = Table.open(lake, "events", new ParquetDataFiles());
                     List<Long> versions = new ArrayList<>();
                     for (int j = 0; j < 50; j++) {
                         int id = thread * 50 + j;
-                        versions.add(table.append(List.of(event(id))));
+                        versions.add(saved(table.append("writer-" + writer, j + 1, List.of(event(id)))));
                     }
                     return versions;
                 });
@@ -187,9 +189,9 @@ class TableTest {
         Table table = Table.open(lake, "events", new ParquetDataFiles());
 
         List<Long> versions = List.of(
-                table.append(List.of(event(1), event(2))),
-                table.append(List.of(event(3))),
-                table.append(List.of(event(4), event(5), event(6))));
+                saved(table.append("sender", 1, List.of(event(1), event(2)))),
+                saved(table.append("sender", 2, List.of(event(3)))),
+                saved(table.append("sender", 3, List.of(event(4), event(5), event(6)))));
 
         assertEquals(List.of(1L, 2L, 3L), versions);
         assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), duckDbEvents());
@@ -199,9 +201,9 @@ class TableTest {
     void readLatestVersionSameAsDuckDBReturn() throws Exception {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
-        table.append(List.of(event(1), event(2)));
-        table.append(List.of(event(3)));
-        table.append(List.of(event(4), event(5), event(6)));
+        table.append("sender", 1, List.of(event(1), event(2)));
+        table.append("sender", 2, List.of(event(3)));
+        table.append("sender", 3, List.of(event(4), event(5), event(6)));
         List<Event> readEvents = table.read();
         readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
         assertEquals(duckDbEvents(), readEvents);
@@ -212,9 +214,9 @@ class TableTest {
     void readVersion() throws Exception {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
-        table.append(List.of(event(1), event(2)));
-        table.append(List.of(event(3)));
-        table.append(List.of(event(4), event(5), event(6)));
+        table.append("sender", 1, List.of(event(1), event(2)));
+        table.append("sender", 2, List.of(event(3)));
+        table.append("sender", 3, List.of(event(4), event(5), event(6)));
         List<Event> readEvents = table.read(2);
         readEvents = readEvents.stream().sorted(Comparator.comparing(Event::id)).toList();
         assertEquals(List.of(event(1), event(2), event(3)), readEvents);
@@ -226,9 +228,9 @@ class TableTest {
     void readingAVersionThatDoesNotExistFails(long version) throws Exception {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
-        table.append(List.of(event(1), event(2)));
-        table.append(List.of(event(3)));
-        table.append(List.of(event(4), event(5), event(6)));
+        table.append("sender", 1, List.of(event(1), event(2)));
+        table.append("sender", 2, List.of(event(3)));
+        table.append("sender", 3, List.of(event(4), event(5), event(6)));
         assertThrows(IllegalArgumentException.class, () -> table.read(version));
     }
 
@@ -236,9 +238,9 @@ class TableTest {
     void rejectsIfVersionMissing() throws Exception {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
-        table.append(List.of(event(1), event(2)));
-        table.append(List.of(event(3)));
-        table.append(List.of(event(4), event(5), event(6)));
+        table.append("sender", 1, List.of(event(1), event(2)));
+        table.append("sender", 2, List.of(event(3)));
+        table.append("sender", 3, List.of(event(4), event(5), event(6)));
         Files.delete(lake.resolve("events/_delta_log/00000000000000000002.json"));
         assertThrows(NoSuchFileException.class, () -> table.read(3));
     }
@@ -247,9 +249,9 @@ class TableTest {
     void canReadRemoves() throws Exception {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
-        table.append(List.of(event(1), event(2)));
-        table.append(List.of(event(3)));
-        table.append(List.of(event(4), event(5), event(6)));
+        table.append("sender", 1, List.of(event(1), event(2)));
+        table.append("sender", 2, List.of(event(3)));
+        table.append("sender", 3, List.of(event(4), event(5), event(6)));
         LogStore log = new LocalLogStore(lake.resolve("events"));
         String addLine = log.read(2)
                 .lines()
@@ -275,12 +277,12 @@ class TableTest {
     void anOpenViewDoesNotChangeAfterALaterAppend() throws Exception {
         Table.create(lake, "events");
         Table writer = Table.open(lake, "events", new ParquetDataFiles());
-        writer.append(List.of(event(1), event(2)));
-        writer.append(List.of(event(3)));
-        writer.append(List.of(event(4), event(5), event(6)));
+        writer.append("sender", 1, List.of(event(1), event(2)));
+        writer.append("sender", 2, List.of(event(3)));
+        writer.append("sender", 3, List.of(event(4), event(5), event(6)));
         Table reader = Table.open(lake, "events", new ParquetDataFiles());
         List<Event> readEventsOne = reader.read();
-        writer.append(List.of(event(7)));
+        writer.append("sender", 4, List.of(event(7)));
         List<Event> readEventsTwo = reader.read();
         assertEquals(readEventsOne, readEventsTwo);
         assertEquals(6, readEventsOne.size());
@@ -302,9 +304,9 @@ class TableTest {
     @Test
     void aReopenedTableAppendsAfterTheLastVersion() throws Exception {
         Table.create(lake, "events");
-        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1)));
+        Table.open(lake, "events", new ParquetDataFiles()).append("sender", 1, List.of(event(1)));
 
-        long version = Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(2)));
+        long version = saved(Table.open(lake, "events", new ParquetDataFiles()).append("sender", 2, List.of(event(2))));
 
         assertEquals(2, version);
         assertEquals(List.of(event(1), event(2)), duckDbEvents());
@@ -324,7 +326,8 @@ class TableTest {
 
         var error = assertThrows(
                 IllegalArgumentException.class,
-                () -> table.append(List.of(event(1), new Event("e2", Instant.now(), null, "order", null))));
+                () -> table.append(
+                        "sender", 1, List.of(event(1), new Event("e2", Instant.now(), null, "order", null))));
 
         assertEquals("Event is missing required field 'source'", error.getMessage());
         assertEquals(List.of(), duckDbEvents());
@@ -354,7 +357,7 @@ class TableTest {
         Table.create(lake, "events");
         Table table = Table.open(lake, "events", new ParquetDataFiles());
 
-        assertThrows(IllegalArgumentException.class, () -> table.append(List.of()));
+        assertThrows(IllegalArgumentException.class, () -> table.append("sender", 1, List.of()));
     }
 
     @Test
@@ -371,7 +374,7 @@ class TableTest {
             events.add(new Event("e" + i, Instant.parse("2026-12-16T10:00:00Z"), "shop", "order", payloads.get(i)));
         }
 
-        Table.open(lake, "events", new ParquetDataFiles()).append(events);
+        Table.open(lake, "events", new ParquetDataFiles()).append("sender", 1, events);
 
         assertEquals(events, duckDbEvents());
     }
@@ -381,7 +384,7 @@ class TableTest {
         Table.create(lake, "events");
         Event event = new Event("e1", Instant.parse("2026-12-16T10:00:00.123456789Z"), "shop", "order", null);
 
-        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event));
+        Table.open(lake, "events", new ParquetDataFiles()).append("sender", 1, List.of(event));
 
         assertEquals(Instant.parse("2026-12-16T10:00:00.123456Z"), event.time());
         assertEquals(List.of(event), duckDbEvents());
@@ -390,7 +393,7 @@ class TableTest {
     @Test
     void eachLogEntryRecordsItsFilesRowCount() throws Exception {
         Table.create(lake, "events");
-        Table.open(lake, "events", new ParquetDataFiles()).append(List.of(event(1), event(2), event(3)));
+        Table.open(lake, "events", new ParquetDataFiles()).append("sender", 1, List.of(event(1), event(2), event(3)));
 
         String entry = Files.readString(lake.resolve("events/_delta_log/00000000000000000001.json"));
 
@@ -402,8 +405,8 @@ class TableTest {
         Table.create(lake, "events");
         Table table1 = Table.open(lake, "events", new ParquetDataFiles());
         Table table2 = Table.open(lake, "events", new ParquetDataFiles());
-        long version1 = table1.append(List.of(event(1), event(2), event(3)));
-        long version2 = table2.append(List.of(event(4), event(5), event(6)));
+        long version1 = saved(table1.append("sender-1", 1, List.of(event(1), event(2), event(3))));
+        long version2 = saved(table2.append("sender-2", 1, List.of(event(4), event(5), event(6))));
         List<Event> read = duckDbEvents();
         assertEquals(List.of(event(1), event(2), event(3), event(4), event(5), event(6)), read);
         assertEquals(1, version1);
@@ -416,7 +419,7 @@ class TableTest {
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
         RivalLogStore rival = new RivalLogStore(log, 3);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
-        long version = table.append(List.of(event(1)));
+        long version = saved(table.append("sender", 1, List.of(event(1))));
         assertEquals(List.of(event(1)), duckDbEvents());
         assertEquals(4, version);
     }
@@ -427,7 +430,7 @@ class TableTest {
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
         RivalLogStore rival = new RivalLogStore(log, Table.RETRIES + 1);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, time -> {});
-        assertThrows(ConcurrentModificationException.class, () -> table.append(List.of(event(1))));
+        assertThrows(ConcurrentModificationException.class, () -> table.append("sender", 1, List.of(event(1))));
         assertEquals(List.of(), duckDbEvents());
     }
 
@@ -439,8 +442,8 @@ class TableTest {
         log.create(1, """
           {"protocol":{"minReaderVersion" : 2, "minWriterVersion" : 2}}
           """);
-        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
-        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+        assertThrows(IllegalStateException.class, () -> table.append("sender", 1, List.of(event(1))));
+        assertThrows(IllegalStateException.class, () -> table.append("sender", 1, List.of(event(1))));
         assertEquals(1, log.latestVersion());
     }
 
@@ -453,7 +456,7 @@ class TableTest {
           {"metaData":{"id":"changed"}}
         """);
 
-        assertThrows(IllegalStateException.class, () -> table.append(List.of(event(1))));
+        assertThrows(IllegalStateException.class, () -> table.append("sender", 1, List.of(event(1))));
     }
 
     @Test
@@ -464,7 +467,7 @@ class TableTest {
         List<Long> delays = new ArrayList<>();
         Sleeper recorder = delays::add;
         Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
-        table.append(List.of(event(1)));
+        table.append("sender", 1, List.of(event(1)));
         assertEquals(3, delays.size());
     }
 
@@ -486,7 +489,7 @@ class TableTest {
         List<Long> delays = new ArrayList<>();
         Sleeper recorder = delays::add;
         Table table = Table.open(lake, "events", new ParquetDataFiles(), rival, recorder);
-        table.append(List.of(event(1)));
+        table.append("sender", 1, List.of(event(1)));
         assertEquals(3, delays.size());
         assertTrue(delays.get(0) >= 0 && delays.get(0) <= 10);
         assertTrue(delays.get(1) >= 0 && delays.get(1) <= 20);
@@ -540,8 +543,153 @@ class TableTest {
         };
         Table table = Table.open(lake, "events", new ParquetDataFiles(), new RivalLogStore(log, 1), commitsWhileWeWait);
 
-        assertEquals(3, table.append(List.of(event(1))));
+        assertEquals(3, saved(table.append("sender", 1, List.of(event(1)))));
         assertEquals(1, delays.size());
+    }
+
+    @Test
+    void sameBatchSentTwiceStoredOnceAndReturnsAlreadySaved() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult firstTry = table.append("billing", 1, List.of(event(1)));
+        AppendResult secondTry = table.append("billing", 1, List.of(event(2)));
+        assertEquals(new AppendResult.AlreadySaved(), secondTry);
+        assertEquals(new AppendResult.Saved(1), firstTry);
+        assertEquals(List.of(event(1)), table.read());
+    }
+
+    @Test
+    void senderAndBatchNumberWrittenInLog() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        String sender = """
+        bil"ling
+        """;
+        ObjectMapper JSON = new ObjectMapper();
+        table.append(sender, 1, List.of(event(1)));
+        int found = 0;
+        for (String line : Files.readAllLines(lake.resolve("events/_delta_log/00000000000000000001.json"))) {
+            JsonNode node = JSON.readTree(line);
+            if (node.has("txn")) {
+                assertEquals(sender, node.get("txn").get("appId").asText());
+                found = 1;
+            }
+        }
+        assertEquals(1, found);
+    }
+
+    @Test
+    void sameBatchSentTwiceStoredOnceEvenThroughTableOpenAndClose() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult firstTry = table.append("billing", 1, List.of(event(1)));
+        Table tableSecond = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult secondTry = tableSecond.append("billing", 1, List.of(event(2)));
+        assertEquals(new AppendResult.AlreadySaved(), secondTry);
+        assertEquals(new AppendResult.Saved(1), firstTry);
+        assertEquals(List.of(event(1)), table.read());
+        Table tableThird = Table.open(lake, "events", new ParquetDataFiles());
+        assertEquals(List.of(event(1)), tableThird.read());
+    }
+
+    @Test
+    void ifTwoWritersWriteSameBatchStoredOnce() throws Exception {
+        Table.create(lake, "events");
+        Table firstWriter = Table.open(lake, "events", new ParquetDataFiles());
+        Table secondWriter = Table.open(lake, "events", new ParquetDataFiles());
+        AppendResult firstWrite = firstWriter.append("billing", 1, List.of(event(1)));
+        AppendResult secondWrite = secondWriter.append("billing", 1, List.of(event(1)));
+        assertEquals(new AppendResult.Saved(1), firstWrite);
+        assertEquals(new AppendResult.AlreadySaved(), secondWrite);
+    }
+
+    @Test
+    void storesSendersBatchNumbersNotVersions() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append("billing", 1, List.of(event(1)));
+        table.append("billing", 2, List.of(event(2)));
+        table.append("agent", 1, List.of(event(3))); // lands in version 3
+
+        AppendResult next = table.append("agent", 2, List.of(event(4)));
+
+        assertEquals(new AppendResult.Saved(4), next);
+    }
+
+    @Test
+    void aSkippedBatchNumberIsRejected() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append("billing", 1, List.of(event(1)));
+        var error = assertThrows(GapException.class, () -> table.append("billing", 5, List.of(event(2))));
+        assertEquals(2L, error.expected());
+        assertEquals(List.of(event(1)), table.read());
+    }
+
+    @Test
+    void batchNumberSkipCheckWorksWithMultipleTableInstances() throws Exception {
+        Table.create(lake, "events");
+        Table firstWriter = Table.open(lake, "events", new ParquetDataFiles());
+        Table secondWriter = Table.open(lake, "events", new ParquetDataFiles());
+        firstWriter.append("billing", 1, List.of(event(1)));
+        firstWriter.append("billing", 2, List.of(event(1)));
+        AppendResult secondWrite = secondWriter.append("billing", 3, List.of(event(2)));
+        assertEquals(new AppendResult.Saved(3), secondWrite);
+        var error = assertThrows(GapException.class, () -> firstWriter.append("billing", 5, List.of(event(1))));
+        assertEquals(4L, error.expected());
+    }
+
+    @Test
+    void batchNumbersFailIfZeroOrBelow() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        assertThrows(IllegalArgumentException.class, () -> table.append("billing", 0, List.of(event(1))));
+        assertThrows(IllegalArgumentException.class, () -> table.append("billing", -12, List.of(event(1))));
+    }
+
+    @Test
+    void twoSendersCanUseSameBatchNumbers() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        table.append("billing", 1, List.of(event(1)));
+        table.append("savings", 1, List.of(event(2)));
+        assertEquals(List.of(event(1), event(2)), duckDbEvents());
+        Table table2 = Table.open(lake, "events", new ParquetDataFiles());
+        assertEquals(new AppendResult.AlreadySaved(), table2.append("billing", 1, List.of(event(1))));
+        assertEquals(new AppendResult.AlreadySaved(), table2.append("savings", 1, List.of(event(1))));
+    }
+
+    @Test
+    void fourThreadsSendingSameBatchesOnlyOneWrites() throws Exception {
+        Table.create(lake, "events");
+        ExecutorService executor = Executors.newFixedThreadPool(4);
+        try {
+            CountDownLatch latch = new CountDownLatch(1);
+            List<Future<AppendResult>> futures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                int id = i;
+                Future<AppendResult> future = executor.submit(() -> {
+                    latch.await();
+                    return Table.open(lake, "events", new ParquetDataFiles()).append("billing", 1, List.of(event(id)));
+                });
+                futures.add(future);
+            }
+            latch.countDown();
+            int successes = 0;
+            int failures = 0;
+            for (Future<AppendResult> future : futures) {
+                if (future.get().equals(new AppendResult.AlreadySaved())) {
+                    failures += 1;
+                } else if (future.get().equals(new AppendResult.Saved(1))) {
+                    successes += 1;
+                }
+            }
+            assertEquals(1, successes);
+            assertEquals(3, failures);
+            assertEquals(1, duckDbEvents().size());
+        } finally {
+            executor.shutdown();
+        }
     }
 
     static Event event(int n) {
@@ -612,5 +760,44 @@ class TableTest {
             sql.execute("LOAD delta");
         }
         return db;
+    }
+
+    @Test
+    void aCatchUpBeforeAGapStopsAtAChangeOfTheTablesRules() throws Exception {
+        Table.create(lake, "events");
+        Table behind = Table.open(lake, "events", new ParquetDataFiles());
+        Table.open(lake, "events", new ParquetDataFiles()).append("billing", 1, List.of(event(1)));
+        changeMetaData(2);
+
+        // Batch 2 looks like a gap to the table that is behind, and is valid once it has caught up.
+        assertThrows(IllegalStateException.class, () -> behind.append("billing", 2, List.of(event(2))));
+        assertEquals(2, new LocalLogStore(lake.resolve("events")).latestVersion());
+    }
+
+    @Test
+    void aBatchAWinnerSavedIsReportedAsSavedEvenIfTheRulesChangedLater() throws Exception {
+        Table.create(lake, "events");
+        Table behind = Table.open(lake, "events", new ParquetDataFiles());
+        Table.open(lake, "events", new ParquetDataFiles()).append("billing", 1, List.of(event(1)));
+        changeMetaData(2);
+
+        assertEquals(new AppendResult.AlreadySaved(), behind.append("billing", 1, List.of(event(1))));
+    }
+
+    @Test
+    void aNullSenderIsRejectedAndNothingIsWritten() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+
+        assertThrows(NullPointerException.class, () -> table.append(null, 1, List.of(event(1))));
+        assertEquals(0, new LocalLogStore(lake.resolve("events")).latestVersion());
+    }
+
+    private void changeMetaData(long version) throws IOException {
+        new LocalLogStore(lake.resolve("events")).create(version, "{\"metaData\":{}}\n");
+    }
+
+    private static long saved(AppendResult result) {
+        return assertInstanceOf(AppendResult.Saved.class, result).version();
     }
 }
