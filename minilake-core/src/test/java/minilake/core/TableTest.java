@@ -692,6 +692,20 @@ class TableTest {
         }
     }
 
+    @Test
+    void successfulCommitButDiskIssueThrows() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        AppendResult result = table.append("billing", 1, List.of(event(1)));
+        assertEquals(new AppendResult.Saved(1), result);
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(1, disk.latestVersion());
+        AppendResult resultTwo = table.append("billing", 2, List.of(event(2)));
+        assertEquals(new AppendResult.Saved(2), resultTwo);
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
@@ -735,6 +749,31 @@ class TableTest {
                 real.create(version, "{\"commitInfo\":{}}\n"); // the rival gets there first
             }
             real.create(version, content); // so this one fails
+        }
+
+        @Override
+        public long latestVersion() throws IOException {
+            return real.latestVersion();
+        }
+
+        @Override
+        public String read(long version) throws IOException {
+            return real.read(version);
+        }
+    }
+
+    /** A log that simulates logStore throwing a disk issue */
+    static class DiskErrorStore implements LogStore {
+        private final LogStore real;
+
+        DiskErrorStore(LogStore real) {
+            this.real = real;
+        }
+
+        @Override
+        public void create(long version, String content) throws IOException {
+            real.create(version, content);
+            throw new IOException("Disc sync failed");
         }
 
         @Override

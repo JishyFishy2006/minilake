@@ -160,6 +160,21 @@ public final class Table {
                 if (change != null) {
                     throw new IllegalStateException(change);
                 }
+            } catch (IOException e) {
+                long next = log.latestVersion();
+                if (next >= version + 1) {
+                    for (String line : log.read(version + 1).lines().toList()) {
+                        JsonNode node = JSON.readTree(line);
+                        if (node.has("add")) {
+                            if (node.get("add").get("path").asText().equals(file)) {
+                                version++;
+                                mostRecentSendersBatchNumber.put(sender, batchNumber);
+                                return new AppendResult.Saved(version);
+                            }
+                        }
+                    }
+                }
+                throw e;
             }
             tries++;
         }
