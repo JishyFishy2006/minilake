@@ -174,7 +174,8 @@ public final class Table {
                         }
                     }
                 }
-                throw e;
+                long maxDelay = getDelay(tries);
+                sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
             }
             tries++;
         }

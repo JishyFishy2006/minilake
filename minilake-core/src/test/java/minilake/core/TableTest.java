@@ -696,7 +696,7 @@ class TableTest {
     void successfulCommitButDiskIssueThrows() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        DiskErrorStore disk = new DiskErrorStore(log);
+        DiskErrorStore disk = new DiskErrorStore(log, true);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
         AppendResult result = table.append("billing", 1, List.of(event(1)));
         assertEquals(new AppendResult.Saved(1), result);
@@ -704,6 +704,32 @@ class TableTest {
         assertEquals(1, disk.latestVersion());
         AppendResult resultTwo = table.append("billing", 2, List.of(event(2)));
         assertEquals(new AppendResult.Saved(2), resultTwo);
+    }
+
+    @Test
+    void notSuccessfulInitiallyButWorksOnRetry() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, false);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        AppendResult result = table.append("billing", 1, List.of(event(1)));
+        assertEquals(new AppendResult.Saved(1), result);
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(1, disk.latestVersion());
+    }
+
+    @Test
+    void throwsIOExceptionWithMultipleWritersSameBatchOnlyOneWrite() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, false);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        Table table2 = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
+        AppendResult result2 = table2.append("billing", 1, List.of(event(1)));
+        AppendResult result = table.append("billing", 1, List.of(event(2)));
+        assertEquals(new AppendResult.Saved(1), result2);
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(new AppendResult.AlreadySaved(), result);
     }
 
     static Event event(int n) {
@@ -765,14 +791,28 @@ class TableTest {
     /** A log that simulates logStore throwing a disk issue */
     static class DiskErrorStore implements LogStore {
         private final LogStore real;
+        private final boolean writeFirst;
+        private boolean failed;
 
         DiskErrorStore(LogStore real) {
+            this(real, true);
+        }
+
+        DiskErrorStore(LogStore real, Boolean writeFirst) {
             this.real = real;
+            this.writeFirst = writeFirst;
         }
 
         @Override
         public void create(long version, String content) throws IOException {
-            real.create(version, content);
+            if (failed) {
+                real.create(version, content);
+                return;
+            }
+            this.failed = true;
+            if (writeFirst) {
+                real.create(version, content);
+            }
             throw new IOException("Disc sync failed");
         }
 
