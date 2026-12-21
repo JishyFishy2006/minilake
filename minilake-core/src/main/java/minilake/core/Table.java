@@ -161,18 +161,24 @@ public final class Table {
                     throw new IllegalStateException(change);
                 }
             } catch (IOException e) {
-                long next = log.latestVersion();
-                if (next >= version + 1) {
-                    for (String line : log.read(version + 1).lines().toList()) {
-                        JsonNode node = JSON.readTree(line);
-                        if (node.has("add")) {
-                            if (node.get("add").get("path").asText().equals(file)) {
-                                version++;
-                                mostRecentSendersBatchNumber.put(sender, batchNumber);
-                                return new AppendResult.Saved(version);
+                try {
+                    long next = log.latestVersion();
+                    if (next >= version + 1) {
+                        for (String line : log.read(version + 1).lines().toList()) {
+                            JsonNode node = JSON.readTree(line);
+                            if (node.has("add")) {
+                                if (node.get("add").get("path").asText().equals(file)) {
+                                    version++;
+                                    mostRecentSendersBatchNumber.put(sender, batchNumber);
+                                    return new AppendResult.Saved(version);
+                                }
                             }
                         }
                     }
+                } catch (IOException checkError) {
+                    UnknownResultException unknown = new UnknownResultException(e);
+                    unknown.addSuppressed(checkError);
+                    throw unknown;
                 }
                 long maxDelay = getDelay(tries);
                 sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));

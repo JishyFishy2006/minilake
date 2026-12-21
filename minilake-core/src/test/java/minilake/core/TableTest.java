@@ -732,6 +732,45 @@ class TableTest {
         assertEquals(new AppendResult.AlreadySaved(), result);
     }
 
+    @Test
+    void throwsUnknownResultWhenLogCannotBeChecked() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, true, true);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        UnknownResultException error =
+                assertThrows(UnknownResultException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disc sync failed", error.getCause().getMessage());
+    }
+
+    @Test
+    void resendingAfterUnknownReturnsAlreadySavedIfAlreadyCommitted() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, true, true);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        UnknownResultException error =
+                assertThrows(UnknownResultException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disc sync failed", error.getCause().getMessage());
+        disk.failsReads = false;
+        assertEquals(new AppendResult.AlreadySaved(), table.append("billing", 1, List.of(event(1))));
+        assertEquals(List.of(event(1)), duckDbEvents());
+    }
+
+    @Test
+    void resendingAfterUnknownReturnsSavedIfNotAlreadyCommitted() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, false, true);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        UnknownResultException error =
+                assertThrows(UnknownResultException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disc sync failed", error.getCause().getMessage());
+        disk.failsReads = false;
+        assertEquals(new AppendResult.Saved(1), table.append("billing", 1, List.of(event(1))));
+        assertEquals(List.of(event(1)), duckDbEvents());
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
@@ -793,14 +832,20 @@ class TableTest {
         private final LogStore real;
         private final boolean writeFirst;
         private boolean failed;
+        private boolean failsReads;
 
         DiskErrorStore(LogStore real) {
             this(real, true);
         }
 
         DiskErrorStore(LogStore real, Boolean writeFirst) {
+            this(real, writeFirst, false);
+        }
+
+        DiskErrorStore(LogStore real, Boolean writeFirst, Boolean failsReads) {
             this.real = real;
             this.writeFirst = writeFirst;
+            this.failsReads = failsReads;
         }
 
         @Override
@@ -818,11 +863,17 @@ class TableTest {
 
         @Override
         public long latestVersion() throws IOException {
+            if (failed && failsReads) {
+                throw new UnknownResultException(new IOException());
+            }
             return real.latestVersion();
         }
 
         @Override
         public String read(long version) throws IOException {
+            if (failed && failsReads) {
+                throw new UnknownResultException(new IOException());
+            }
             return real.read(version);
         }
     }
