@@ -164,19 +164,12 @@ public final class Table {
                 }
             } catch (IOException e) {
                 try {
-                    long next = log.latestVersion();
-                    if (next >= version + 1) {
-                        for (String line : log.read(version + 1).lines().toList()) {
-                            JsonNode node = JSON.readTree(line);
-                            if (node.has("add")) {
-                                if (node.get("add").get("path").asText().equals(file)) {
-                                    version++;
-                                    mostRecentSendersBatchNumber.put(sender, batchNumber);
-                                    return new AppendResult.Saved(version);
-                                }
-                            }
-                        }
-                    }
+                    if(log.latestVersion() > version && log.read(version + 1).contains(file)){
+                      version ++;
+                      mostRecentSendersBatchNumber.put(sender, batchNumber);
+                      return new AppendResult.Saved(version);
+                      }
+                    
                 } catch (IOException checkError) {
                     UnknownResultException unknown = new UnknownResultException(e);
                     unknown.addSuppressed(checkError);
@@ -186,6 +179,7 @@ public final class Table {
                 sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
             }
             tries++;
+    
         }
 
         throw new ConcurrentModificationException(
