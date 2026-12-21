@@ -94,8 +94,10 @@ public final class Table {
      *
      * @return {@link AppendResult.Saved} with the new table version, or {@link AppendResult.AlreadySaved}
      * @throws InterruptedException if interrupted while waiting to retry; the batch is not saved
-     * @throws ConcurrentModificationException if it lost {@value #RETRIES} races in a row,
-     *     after up to about 20 seconds of waiting; the batch is not saved
+     * @throws ConcurrentModificationException if {@value #RETRIES} tries in a row failed, by losing
+     *     a race or by a disk error that left no entry, after up to about 20 seconds of waiting; the batch is not saved
+     * @throws UnknownResultException if the commit failed and the log could not be checked; the batch may or may
+     *     not be saved, so send it again with the same batch number and events. It is an {@link IOException}
      * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
      * @throws NullPointerException if the sender is null
      * @throws IllegalArgumentException if a batch is empty or batchNumber <= 0
@@ -187,7 +189,7 @@ public final class Table {
         }
 
         throw new ConcurrentModificationException(
-                "Batch not saved: lost " + RETRIES + " races in a row on table " + dir.getFileName());
+                "Batch not saved: gave up after " + RETRIES + " tries on table " + dir.getFileName());
     }
     /**
      * Reads the table as of the latest version this object has seen.

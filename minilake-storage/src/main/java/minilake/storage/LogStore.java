@@ -12,6 +12,7 @@ public interface LogStore {
      * Readers see the whole entry or none of it, and it is on disk when this returns.
      *
      * @throws FileAlreadyExistsException if this version is already taken
+     * @throws IOException for any other failure; the entry may or may not have been added, so read it to find out
      */
     void create(long version, String content) throws IOException;
 

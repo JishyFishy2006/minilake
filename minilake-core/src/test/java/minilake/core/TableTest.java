@@ -696,7 +696,7 @@ class TableTest {
     void successfulCommitButDiskIssueThrows() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        DiskErrorStore disk = new DiskErrorStore(log, true);
+        DiskErrorStore disk = new DiskErrorStore(log, true, false);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
         AppendResult result = table.append("billing", 1, List.of(event(1)));
         assertEquals(new AppendResult.Saved(1), result);
@@ -710,7 +710,7 @@ class TableTest {
     void notSuccessfulInitiallyButWorksOnRetry() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        DiskErrorStore disk = new DiskErrorStore(log, false);
+        DiskErrorStore disk = new DiskErrorStore(log, false, false);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
         AppendResult result = table.append("billing", 1, List.of(event(1)));
         assertEquals(new AppendResult.Saved(1), result);
@@ -719,10 +719,10 @@ class TableTest {
     }
 
     @Test
-    void throwsIOExceptionWithMultipleWritersSameBatchOnlyOneWrite() throws Exception {
+    void diskErrorAfterAnotherWriterSavedTheBatchReportsAlreadySaved() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
-        DiskErrorStore disk = new DiskErrorStore(log, false);
+        DiskErrorStore disk = new DiskErrorStore(log, false, false);
         Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
         Table table2 = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
         AppendResult result2 = table2.append("billing", 1, List.of(event(1)));
@@ -834,15 +834,7 @@ class TableTest {
         private boolean failed;
         private boolean failsReads;
 
-        DiskErrorStore(LogStore real) {
-            this(real, true);
-        }
-
-        DiskErrorStore(LogStore real, Boolean writeFirst) {
-            this(real, writeFirst, false);
-        }
-
-        DiskErrorStore(LogStore real, Boolean writeFirst, Boolean failsReads) {
+        DiskErrorStore(LogStore real, boolean writeFirst, boolean failsReads) {
             this.real = real;
             this.writeFirst = writeFirst;
             this.failsReads = failsReads;

@@ -217,4 +217,4 @@ Gson was the alternative. The two were not benchmarked.
 - The filesystem must support hard links.
 - A crash can leave a `.tmp` file behind (#21).
 - The syncs are checked by review, not by a test, and power cuts are not claimed (D2).
-- If a directory sync fails after the link, the entry is visible but the caller gets an error (#11).
+- If a directory sync fails after the link, the entry is visible. `append` finds it and reports the batch saved, although a power cut could still lose it. D2 claims only process crashes (#11).
