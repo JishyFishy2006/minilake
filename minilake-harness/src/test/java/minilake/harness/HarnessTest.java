@@ -33,6 +33,40 @@ class HarnessTest {
         assertNotEquals(outcomes(5), outcomes(6));
     }
 
+    @Test
+    void aLongOutageEndsInAFailedAppendAndTheRunStillPasses() throws IOException {
+        boolean sawFailed = false;
+        for (long seed = 0; seed < 30 && !sawFailed; seed++) {
+            Harness.Result result = Harness.run(seed, tmp);
+            assertEquals(List.of(), result.problems());
+            sawFailed = Files.readString(result.history()).contains("\"outcome\":\"failed\"");
+        }
+        assertTrue(sawFailed, "no append ended in failed across 30 seeds");
+    }
+
+    @Test
+    void someOutagesOutlastCoresRetries() throws IOException {
+        int longest = 0;
+        for (long seed = 0; seed < 20; seed++) {
+            FaultyLogStore store =
+                    new FaultyLogStore(new LocalLogStore(Files.createTempDirectory(tmp, "outage")), seed);
+            int run = 0;
+            for (int v = 0; v < 1000; v++) {
+                try {
+                    store.create(v, "x");
+                    run = 0;
+                } catch (IOException e) {
+                    if (e.getMessage().startsWith("injected: log unavailable")) {
+                        longest = Math.max(longest, ++run);
+                    } else {
+                        run = 0;
+                    }
+                }
+            }
+        }
+        assertTrue(longest > 200, "longest outage was " + longest + " creates; core retries 200 times");
+    }
+
     /** Creates 40 entries on a faulty store and notes, for each call, whether it worked or where it failed. */
     private List<String> outcomes(long seed) throws IOException {
         LogStore real = new LocalLogStore(Files.createTempDirectory(tmp, "faults"));
