@@ -40,8 +40,10 @@ public final class Table {
     private final DataFiles dataFiles;
     private final Sleeper sleeper;
     private long version;
+    private int writerVersion;
     private final Map<String, Long> mostRecentSendersBatchNumber = new HashMap<>();
     private static final int SUPPORTED_READER_VERSION = 1;
+    private static final int SUPPORTED_WRITER_VERSION = 2;
     private static final int CAP = 100;
     private static final int BASE = 10;
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -98,6 +100,7 @@ public final class Table {
      *     a race or by a disk error that left no entry, after up to about 20 seconds of waiting; the batch is not saved
      * @throws UnknownResultException if the commit failed and the log could not be checked; the batch may or may
      *     not be saved, so send it again with the same batch number and events. It is an {@link IOException}
+     * @throws UnsupportedOperationException if the table needs a newer Delta writer; nothing is written
      * @throws IllegalStateException if a winning commit changed the schema or protocol; the batch is not saved
      * @throws NullPointerException if the sender is null
      * @throws IllegalArgumentException if a batch is empty or batchNumber <= 0
@@ -127,6 +130,10 @@ public final class Table {
         }
         if (batchNumber > latest + 1) {
             throw new GapException(sender, batchNumber, latest + 1);
+        }
+        if (writerVersion > SUPPORTED_WRITER_VERSION) {
+            throw new UnsupportedOperationException("Table needs writer version " + writerVersion + ", but only up to "
+                    + SUPPORTED_WRITER_VERSION + " is supported");
         }
         // Until the log entry exists, the file is not part of the table, so a failure in between hides it.
         String file = UUID.randomUUID() + ".parquet";
@@ -262,6 +269,9 @@ public final class Table {
         for (long i = first; i <= last; i++) {
             for (String line : log.read(i).lines().toList()) {
                 JsonNode node = JSON.readTree(line);
+                if (node.has("protocol")) {
+                    writerVersion = node.get("protocol").get("minWriterVersion").asInt();
+                }
                 if (node.has("txn")) {
                     JsonNode txn = node.get("txn");
                     mostRecentSendersBatchNumber.put(

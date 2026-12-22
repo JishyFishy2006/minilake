@@ -448,6 +448,29 @@ class TableTest {
     }
 
     @Test
+    void refusesToAppendWhenTableNeedsNewerWriter() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        log.create(1, """
+          {"protocol":{"minReaderVersion":1,"minWriterVersion":7}}
+          """);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
+        var e = assertThrows(UnsupportedOperationException.class, () -> table.append("sender", 1, List.of(event(1))));
+        assertTrue(e.getMessage().contains("7") && e.getMessage().contains("2"));
+        assertEquals(1, log.latestVersion());
+        try (var files = java.nio.file.Files.list(lake.resolve("events"))) {
+            assertEquals(0, files.filter(f -> f.toString().endsWith(".parquet")).count());
+        }
+    }
+
+    @Test
+    void appendsToTableAtWriterVersionTwo() throws Exception {
+        Table.create(lake, "events");
+        Table table = Table.open(lake, "events", new ParquetDataFiles());
+        assertInstanceOf(AppendResult.Saved.class, table.append("sender", 1, List.of(event(1))));
+    }
+
+    @Test
     void throwsExceptionIfMetaDataShiftedSinceFail() throws Exception {
         Table.create(lake, "events");
         LocalLogStore log = new LocalLogStore(lake.resolve("events"));
