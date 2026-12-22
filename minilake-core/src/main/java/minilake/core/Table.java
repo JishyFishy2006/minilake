@@ -146,6 +146,7 @@ public final class Table {
                         JSON.writeValueAsString(sender),
                         batchNumber);
         int tries = 0;
+        IOException lastDiskError = null;
         while (tries < RETRIES) {
             try {
                 log.create(version + 1, logString);
@@ -163,13 +164,14 @@ public final class Table {
                     throw new IllegalStateException(change);
                 }
             } catch (IOException e) {
+                lastDiskError = e;
                 try {
-                    if(log.latestVersion() > version && log.read(version + 1).contains(file)){
-                      version ++;
-                      mostRecentSendersBatchNumber.put(sender, batchNumber);
-                      return new AppendResult.Saved(version);
-                      }
-                    
+                    if (log.latestVersion() > version && log.read(version + 1).contains(file)) {
+                        version++;
+                        mostRecentSendersBatchNumber.put(sender, batchNumber);
+                        return new AppendResult.Saved(version);
+                    }
+
                 } catch (IOException checkError) {
                     UnknownResultException unknown = new UnknownResultException(e);
                     unknown.addSuppressed(checkError);
@@ -179,11 +181,10 @@ public final class Table {
                 sleeper.sleep(ThreadLocalRandom.current().nextLong(maxDelay + 1));
             }
             tries++;
-    
         }
 
         throw new ConcurrentModificationException(
-                "Batch not saved: gave up after " + RETRIES + " tries on table " + dir.getFileName());
+                "Batch not saved: gave up after " + RETRIES + " tries on table " + dir.getFileName(), lastDiskError);
     }
     /**
      * Reads the table as of the latest version this object has seen.

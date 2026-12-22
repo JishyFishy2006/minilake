@@ -771,6 +771,19 @@ class TableTest {
         assertEquals(List.of(event(1)), duckDbEvents());
     }
 
+    @Test
+    void errorMessageStillContainedOnceDiskFull() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        FullDiskStore full = new FullDiskStore(log);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), full, time -> {});
+        ConcurrentModificationException error = assertThrows(
+                ConcurrentModificationException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disk full", error.getCause().getMessage());
+        assertEquals(0, full.latestVersion());
+        assertEquals(List.of(), duckDbEvents());
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
@@ -866,6 +879,29 @@ class TableTest {
             if (failed && failsReads) {
                 throw new UnknownResultException(new IOException());
             }
+            return real.read(version);
+        }
+    }
+
+    static class FullDiskStore implements LogStore {
+        private final LogStore real;
+
+        FullDiskStore(LogStore real) {
+            this.real = real;
+        }
+
+        @Override
+        public void create(long version, String content) throws IOException {
+            throw new IOException("Disk full");
+        }
+
+        @Override
+        public long latestVersion() throws IOException {
+            return real.latestVersion();
+        }
+
+        @Override
+        public String read(long version) throws IOException {
             return real.read(version);
         }
     }
