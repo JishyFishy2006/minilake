@@ -6,7 +6,7 @@ It is a learning and portfolio project: the owner must be able to explain every 
 
 ## Status
 
-Done: Gradle skeleton with six modules, CI with a format check, and a Parquet round-trip spike that chose parquet-java (D1). Core can create a table, append events with all-or-nothing commits, and read it at the latest or any older version; DuckDB reads its tables. Only one writer at a time so far. The harness, CLI and bench modules hold only a placeholder test.
+Done: Gradle skeleton with six modules, CI with a format check, and a Parquet round-trip spike that chose parquet-java (D1). Core can create a table, append events with all-or-nothing commits, and read it at the latest or any older version; DuckDB reads its tables. Several writers can append at once, resent batches are recognised, and a commit with an unclear result is reported as unknown. The harness runs writers and readers under injected log failures with `./gradlew :minilake-harness:run --args="--seeds 20"` and checks that versions have no gaps (the real checks are #13). The CLI and bench modules hold only a placeholder test.
 
 Build order. Finish a step's proof before starting the next one:
 

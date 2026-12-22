@@ -72,11 +72,12 @@ public final class Table {
     }
 
     /**
-     * Opens a table that {@link #create} made, ready to append to.
+     * Opens a table with the given log and sleeper, so tests and the harness can inject failures and skip waits.
      *
      * @throws NoSuchFileException if the table does not exist
      */
-    static Table open(Path lake, String name, DataFiles dataFiles, LogStore log, Sleeper sleeper) throws IOException {
+    public static Table open(Path lake, String name, DataFiles dataFiles, LogStore log, Sleeper sleeper)
+            throws IOException {
         Path dir = dir(lake, name);
         long version = log.latestVersion();
         if (version < 0) {
