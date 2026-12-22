@@ -692,6 +692,98 @@ class TableTest {
         }
     }
 
+    @Test
+    void successfulCommitButDiskIssueThrows() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, true, false);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        AppendResult result = table.append("billing", 1, List.of(event(1)));
+        assertEquals(new AppendResult.Saved(1), result);
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(1, disk.latestVersion());
+        AppendResult resultTwo = table.append("billing", 2, List.of(event(2)));
+        assertEquals(new AppendResult.Saved(2), resultTwo);
+    }
+
+    @Test
+    void notSuccessfulInitiallyButWorksOnRetry() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, false, false);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        AppendResult result = table.append("billing", 1, List.of(event(1)));
+        assertEquals(new AppendResult.Saved(1), result);
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(1, disk.latestVersion());
+    }
+
+    @Test
+    void diskErrorAfterAnotherWriterSavedTheBatchReportsAlreadySaved() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, false, false);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        Table table2 = Table.open(lake, "events", new ParquetDataFiles(), log, time -> {});
+        AppendResult result2 = table2.append("billing", 1, List.of(event(1)));
+        AppendResult result = table.append("billing", 1, List.of(event(2)));
+        assertEquals(new AppendResult.Saved(1), result2);
+        assertEquals(List.of(event(1)), duckDbEvents());
+        assertEquals(new AppendResult.AlreadySaved(), result);
+    }
+
+    @Test
+    void throwsUnknownResultWhenLogCannotBeChecked() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, true, true);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        UnknownResultException error =
+                assertThrows(UnknownResultException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disc sync failed", error.getCause().getMessage());
+    }
+
+    @Test
+    void resendingAfterUnknownReturnsAlreadySavedIfAlreadyCommitted() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, true, true);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        UnknownResultException error =
+                assertThrows(UnknownResultException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disc sync failed", error.getCause().getMessage());
+        disk.failsReads = false;
+        assertEquals(new AppendResult.AlreadySaved(), table.append("billing", 1, List.of(event(1))));
+        assertEquals(List.of(event(1)), duckDbEvents());
+    }
+
+    @Test
+    void resendingAfterUnknownReturnsSavedIfNotAlreadyCommitted() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        DiskErrorStore disk = new DiskErrorStore(log, false, true);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), disk, time -> {});
+        UnknownResultException error =
+                assertThrows(UnknownResultException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disc sync failed", error.getCause().getMessage());
+        disk.failsReads = false;
+        assertEquals(new AppendResult.Saved(1), table.append("billing", 1, List.of(event(1))));
+        assertEquals(List.of(event(1)), duckDbEvents());
+    }
+
+    @Test
+    void errorMessageStillContainedOnceDiskFull() throws Exception {
+        Table.create(lake, "events");
+        LocalLogStore log = new LocalLogStore(lake.resolve("events"));
+        FullDiskStore full = new FullDiskStore(log);
+        Table table = Table.open(lake, "events", new ParquetDataFiles(), full, time -> {});
+        ConcurrentModificationException error = assertThrows(
+                ConcurrentModificationException.class, () -> table.append("billing", 1, List.of(event(1))));
+        assertEquals("Disk full", error.getCause().getMessage());
+        assertEquals(0, full.latestVersion());
+        assertEquals(List.of(), duckDbEvents());
+    }
+
     static Event event(int n) {
         return new Event(
                 "e" + n,
@@ -735,6 +827,72 @@ class TableTest {
                 real.create(version, "{\"commitInfo\":{}}\n"); // the rival gets there first
             }
             real.create(version, content); // so this one fails
+        }
+
+        @Override
+        public long latestVersion() throws IOException {
+            return real.latestVersion();
+        }
+
+        @Override
+        public String read(long version) throws IOException {
+            return real.read(version);
+        }
+    }
+
+    /** A log that simulates logStore throwing a disk issue */
+    static class DiskErrorStore implements LogStore {
+        private final LogStore real;
+        private final boolean writeFirst;
+        private boolean failed;
+        private boolean failsReads;
+
+        DiskErrorStore(LogStore real, boolean writeFirst, boolean failsReads) {
+            this.real = real;
+            this.writeFirst = writeFirst;
+            this.failsReads = failsReads;
+        }
+
+        @Override
+        public void create(long version, String content) throws IOException {
+            if (failed) {
+                real.create(version, content);
+                return;
+            }
+            this.failed = true;
+            if (writeFirst) {
+                real.create(version, content);
+            }
+            throw new IOException("Disc sync failed");
+        }
+
+        @Override
+        public long latestVersion() throws IOException {
+            if (failed && failsReads) {
+                throw new UnknownResultException(new IOException());
+            }
+            return real.latestVersion();
+        }
+
+        @Override
+        public String read(long version) throws IOException {
+            if (failed && failsReads) {
+                throw new UnknownResultException(new IOException());
+            }
+            return real.read(version);
+        }
+    }
+
+    static class FullDiskStore implements LogStore {
+        private final LogStore real;
+
+        FullDiskStore(LogStore real) {
+            this.real = real;
+        }
+
+        @Override
+        public void create(long version, String content) throws IOException {
+            throw new IOException("Disk full");
         }
 
         @Override

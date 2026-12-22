@@ -1,6 +1,7 @@
 package minilake.storage;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -43,15 +44,19 @@ public final class LocalLogStore implements LogStore {
 
     @Override
     public long latestVersion() throws IOException {
-        if (!Files.isDirectory(logDir)) {
-            return -1;
-        }
-        try (Stream<Path> files = Files.list(logDir)) {
-            return files.map(file -> file.getFileName().toString())
-                    .filter(name -> name.matches("\\d{20}\\.json"))
-                    .mapToLong(name -> Long.parseLong(name.substring(0, 20)))
-                    .max()
-                    .orElse(-1);
+        try {
+            if (!Files.isDirectory(logDir)) {
+                return -1;
+            }
+            try (Stream<Path> files = Files.list(logDir)) {
+                return files.map(file -> file.getFileName().toString())
+                        .filter(name -> name.matches("\\d{20}\\.json"))
+                        .mapToLong(name -> Long.parseLong(name.substring(0, 20)))
+                        .max()
+                        .orElse(-1);
+            }
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
         }
     }
 
