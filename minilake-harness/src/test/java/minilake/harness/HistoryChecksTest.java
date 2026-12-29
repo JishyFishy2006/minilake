@@ -1,0 +1,22 @@
+package minilake.harness;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class HistoryChecksTest {
+
+    @Test
+    void neverSentAcceptsATableWithOnlySentEvents() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"], "outcome":"saved"}
+    """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> events = List.of("w1-3-0", "w1-3-1");
+        assertEquals(List.of(), HistoryChecks.neverSent(List.of(history), events));
+    }
+}
