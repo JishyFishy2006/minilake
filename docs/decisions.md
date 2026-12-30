@@ -218,3 +218,27 @@ Gson was the alternative. The two were not benchmarked.
 - A crash can leave a `.tmp` file behind (#21).
 - The syncs are checked by review, not by a test, and power cuts are not claimed (D2).
 - If a directory sync fails after the link, the entry is visible. `append` finds it and reports the batch saved, although a power cut could still lose it. D2 claims only process crashes (#11).
+
+## D6: The 1,000-seed harness run is a nightly CI job
+
+**Date:** 2026-12-30
+**Status:** Accepted
+**Task:** #13 (prove nothing was lost)
+
+### Decision
+
+A nightly CI job runs 1,000 seeds. It is not part of the test suite, and it does not run on every PR. #15 builds the job.
+
+### Reasons
+
+- As a normal test, it would make every run of the test suite much longer. 1,000 seeds take about 12 minutes in one process on the owner's machine.
+- As a command run by hand, it could be forgotten.
+- On every PR, the wait would add up on days with several PRs.
+
+### What we gave up
+
+- A bug that only the long run finds can reach `main`, and shows up the next night.
+
+### Revisit when
+
+More people work on minilake. Running it on each PR would then be worth the wait.
