@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -40,5 +41,55 @@ class HistoryChecksTest {
         assertEquals(
                 List.of("w1-3-0 was confirmed but appears 0 times"),
                 HistoryChecks.confirmedExactlyOnce(List.of(history), tableIds));
+    }
+
+    @Test
+    void confirmedEventAppearsOnceCheckFailsOnDuplicates() throws IOException {
+        String line = """
+        {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"saved"}
+      """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> tableIds = List.of("w1-3-0", "w1-3-1", "w1-3-1");
+        assertEquals(
+                List.of("w1-3-1 was confirmed but appears 2 times"),
+                HistoryChecks.confirmedExactlyOnce(List.of(history), tableIds));
+    }
+
+    @Test
+    void confirmedEventAppearsOnceCheckCatchesAlreadySaved() throws IOException {
+        String line = """
+        {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"already saved"}
+      """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> tableIds = List.of("w1-3-1");
+        assertEquals(
+                List.of("w1-3-0 was confirmed but appears 0 times"),
+                HistoryChecks.confirmedExactlyOnce(List.of(history), tableIds));
+    }
+
+    @Test
+    void confirmedEventAppearsOnceCheckCatchesUnknown() throws IOException {
+        String line = """
+        {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> tableIds = List.of();
+        assertEquals(List.of(), HistoryChecks.confirmedExactlyOnce(List.of(history), tableIds));
+    }
+
+    @Test
+    void confirmedEventAppearsOnceCheckCatchesWorksWithReads() throws IOException {
+        String line = """
+        {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"saved"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        JsonNode read = new ObjectMapper().readTree("""
+        {"op":"read","who":"r1","asOf":1,"ids":["w1-3-0"]}
+        """);
+        histories.add(read);
+        List<String> tableIds = List.of("w1-3-0", "w1-3-1");
+        assertEquals(List.of(), HistoryChecks.confirmedExactlyOnce(histories, tableIds));
     }
 }
