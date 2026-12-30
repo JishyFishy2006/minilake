@@ -19,4 +19,15 @@ class HistoryChecksTest {
         List<String> events = List.of("w1-3-0", "w1-3-1");
         assertEquals(List.of(), HistoryChecks.neverSent(List.of(history), events));
     }
+
+    @Test
+    void neverSentCheckWithInjectedBug() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"], "outcome":"saved"}
+    """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> events = List.of("w1-3-0", "w1-3-1", "w-9-9");
+        assertEquals(
+                List.of("w-9-9" + " was not written into table"), HistoryChecks.neverSent(List.of(history), events));
+    }
 }
