@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Compares what a run's history says happened with what the table holds. */
@@ -91,5 +92,25 @@ final class HistoryChecks {
         }
 
         return incompleteBatches;
+    }
+
+    static List<String> readsMatchTheirVersion(List<JsonNode> history, Map<Long, List<String>> idsByVersion) {
+        List<String> badReads = new ArrayList<>();
+        for (JsonNode node : history) {
+            if (!node.get("op").asText().equals("read")) {
+                continue;
+            }
+            long version = node.get("asOf").asLong();
+            List<String> ids = new ArrayList<>();
+            for (JsonNode event : node.get("ids")) {
+                ids.add(event.asText());
+            }
+            List<String> tableIds = idsByVersion.get(version);
+            if (!ids.equals(tableIds)) {
+                badReads.add(node.get("who").asText() + " read version " + version + " but got " + ids + " instead of "
+                        + tableIds);
+            }
+        }
+        return badReads;
     }
 }

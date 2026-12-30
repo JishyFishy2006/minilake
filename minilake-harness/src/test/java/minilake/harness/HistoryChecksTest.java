@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class HistoryChecksTest {
@@ -195,5 +196,45 @@ class HistoryChecksTest {
         assertEquals(
                 List.of("w1 batch 3 is not all there or all missing"),
                 HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
+
+    @Test
+    void readsNeverSeeHalfFinishedWrites() throws IOException {
+        JsonNode read = new ObjectMapper().readTree("""
+        {"op":"read","who":"r1","asOf":1,"ids":["w1-3-0"]}
+        """);
+        Map<Long, List<String>> idsByVersion = Map.of(0L, List.of(), 1L, List.of("w1-3-0", "w1-3-1"));
+        assertEquals(
+                List.of("r1 read version 1 but got [w1-3-0] instead of [w1-3-0, w1-3-1]"),
+                HistoryChecks.readsMatchTheirVersion(List.of(read), idsByVersion));
+    }
+
+    @Test
+    void readsNeverSeeFutureWrites() throws IOException {
+        JsonNode read = new ObjectMapper().readTree("""
+        {"op":"read","who":"r1","asOf":1,"ids":["w1-3-0","w1-3-1","w1-4-2"]}
+        """);
+        Map<Long, List<String>> idsByVersion =
+                Map.of(0L, List.of(), 1L, List.of("w1-3-0", "w1-3-1"), 2L, List.of("w1-3-0", "w1-3-1", "w1-4-2"));
+        assertEquals(
+                List.of("r1 read version 1 but got [w1-3-0, w1-3-1, w1-4-2] instead of [w1-3-0, w1-3-1]"),
+                HistoryChecks.readsMatchTheirVersion(List.of(read), idsByVersion));
+    }
+
+    @Test
+    void readsNeverSeeHalfFinishedPassesSuccessfulReadsAndWrites() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+            {"op":"read","who":"r1","asOf":0,"ids":[]}
+            """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"read","who":"r2","asOf":1,"ids":["w1-3-0","w1-3-1"]}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"saved"}
+          """));
+        Map<Long, List<String>> idsByVersion =
+                Map.of(0L, List.of(), 1L, List.of("w1-3-0", "w1-3-1"), 2L, List.of("w0-1-0", "w1-3-0", "w1-3-1"));
+        assertEquals(List.of(), HistoryChecks.readsMatchTheirVersion(histories, idsByVersion));
     }
 }
