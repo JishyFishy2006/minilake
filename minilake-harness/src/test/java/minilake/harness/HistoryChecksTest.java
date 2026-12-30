@@ -102,4 +102,70 @@ class HistoryChecksTest {
         List<String> tableIds = List.of("w1-3-0", "w1-3-1");
         assertEquals(List.of(), HistoryChecks.confirmedExactlyOnce(histories, tableIds));
     }
+
+    @Test
+    void unknownBatchesAllOrNothing() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        List<String> tableIds = List.of("w1-3-0");
+        assertEquals(
+                List.of("w1 batch 3 is not all there or all missing"),
+                HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
+
+    @Test
+    void batchesAllOrNothingWorksWithAllMissing() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        List<String> tableIds = List.of();
+        assertEquals(List.of(), HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
+
+    @Test
+    void batchesAllOrNothingCatchesDuplicates() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        List<String> tableIds = List.of("w1-3-0", "w1-3-1", "w1-3-1");
+        assertEquals(
+                List.of("w1 batch 3 is not all there or all missing"),
+                HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
+
+    @Test
+    void batchesAllOrNothingWorksWithAllThere() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        List<String> tableIds = List.of("w1-3-0", "w1-3-1");
+        assertEquals(List.of(), HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
+
+    @Test
+    void batchesAllOrNothingCatchesHalfFailedBatch() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"failed"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        List<String> tableIds = List.of("w1-3-0");
+        assertEquals(
+                List.of("w1 batch 3 is not all there or all missing"),
+                HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
 }

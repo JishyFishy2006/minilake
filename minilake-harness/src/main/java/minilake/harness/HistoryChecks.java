@@ -60,4 +60,29 @@ final class HistoryChecks {
 
         return missingEvents;
     }
+    /** @return one message per batch that is neither fully in the table once nor fully missing */
+    static List<String> batchesAllOrNothing(List<JsonNode> history, List<String> tableIds) {
+        List<String> incompleteBatches = new ArrayList<>();
+        for (JsonNode node : history) {
+            if (node.get("op").asText().equals("read")) {
+                continue;
+            }
+            int batch = node.get("batch").asInt();
+            Boolean containsOne = false;
+            for (JsonNode event : node.get("events")) {
+                int count = Collections.frequency(tableIds, event.asText());
+
+                if (count > 1 || (count == 0 && containsOne)) {
+                    String line = node.get("who").asText() + " batch " + batch + " is not all there or all missing";
+                    incompleteBatches.add(line);
+                    break;
+                }
+                if (count == 1) {
+                    containsOne = true;
+                }
+            }
+        }
+
+        return incompleteBatches;
+    }
 }
