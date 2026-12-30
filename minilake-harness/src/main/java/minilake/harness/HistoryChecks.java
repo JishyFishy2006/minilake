@@ -2,6 +2,7 @@ package minilake.harness;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -28,9 +29,35 @@ final class HistoryChecks {
 
         for (String tableId : tableIds) {
             if (!events.contains(tableId)) {
-                missingEvents.add(tableId + " was not written into table");
+                missingEvents.add(tableId + " is in table but has no writer");
             }
         }
+        return missingEvents;
+    }
+
+    /** @return one message per confirmed event that is not in the table exactly once; empty if there are none */
+    static List<String> confirmedExactlyOnce(List<JsonNode> history, List<String> tableIds) {
+        Set<String> confirmedEvents = new HashSet<>();
+        for (JsonNode node : history) {
+            if (node.get("op").asText().equals("read")) {
+                continue;
+            }
+            String status = node.get("outcome").asText();
+            if (status.equals("saved") || status.equals("already saved")) {
+                JsonNode nodeEvents = node.get("events");
+                for (JsonNode event : nodeEvents) {
+                    confirmedEvents.add(event.asText());
+                }
+            }
+        }
+        List<String> missingEvents = new ArrayList<>();
+        for (String id : confirmedEvents) {
+            int count = Collections.frequency(tableIds, id);
+            if (count != 1) {
+                missingEvents.add(id + " was confirmed but appears " + count + " times");
+            }
+        }
+
         return missingEvents;
     }
 }

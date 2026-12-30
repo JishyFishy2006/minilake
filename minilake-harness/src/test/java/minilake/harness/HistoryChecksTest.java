@@ -27,7 +27,18 @@ class HistoryChecksTest {
     """;
         JsonNode history = new ObjectMapper().readTree(line);
         List<String> events = List.of("w1-3-0", "w1-3-1", "w-9-9");
+        assertEquals(List.of("w-9-9 is in table but has no writer"), HistoryChecks.neverSent(List.of(history), events));
+    }
+
+    @Test
+    void everyConfirmedEventAppearsExactlyOnce() throws IOException {
+        String line = """
+        {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"saved"}
+      """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> tableIds = List.of("w1-3-1");
         assertEquals(
-                List.of("w-9-9" + " was not written into table"), HistoryChecks.neverSent(List.of(history), events));
+                List.of("w1-3-0 was confirmed but appears 0 times"),
+                HistoryChecks.confirmedExactlyOnce(List.of(history), tableIds));
     }
 }
