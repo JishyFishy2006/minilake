@@ -68,18 +68,25 @@ final class HistoryChecks {
                 continue;
             }
             int batch = node.get("batch").asInt();
-            Boolean containsOne = false;
+            boolean containsOne = false;
+            boolean missesOne = false;
+            boolean hasDuplicates = false;
             for (JsonNode event : node.get("events")) {
                 int count = Collections.frequency(tableIds, event.asText());
 
-                if (count > 1 || (count == 0 && containsOne)) {
-                    String line = node.get("who").asText() + " batch " + batch + " is not all there or all missing";
-                    incompleteBatches.add(line);
-                    break;
+                if (count > 1) {
+                    hasDuplicates = true;
+                }
+                if (count == 0) {
+                    missesOne = true;
                 }
                 if (count == 1) {
                     containsOne = true;
                 }
+            }
+            if (hasDuplicates || (containsOne && missesOne)) {
+                String line = node.get("who").asText() + " batch " + batch + " is not all there or all missing";
+                incompleteBatches.add(line);
             }
         }
 

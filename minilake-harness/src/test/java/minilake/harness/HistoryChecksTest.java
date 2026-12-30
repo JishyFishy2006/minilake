@@ -168,4 +168,18 @@ class HistoryChecksTest {
                 List.of("w1 batch 3 is not all there or all missing"),
                 HistoryChecks.batchesAllOrNothing(histories, tableIds));
     }
+
+    @Test
+    void batchesAllOrNothingCatchesFirstEventMissing() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        JsonNode history = new ObjectMapper().readTree(line);
+        histories.add(history);
+        List<String> tableIds = List.of("w1-3-1");
+        assertEquals(
+                List.of("w1 batch 3 is not all there or all missing"),
+                HistoryChecks.batchesAllOrNothing(histories, tableIds));
+    }
 }
