@@ -32,6 +32,16 @@ class HistoryChecksTest {
     }
 
     @Test
+    void neverSentCheckForUnknowns() throws IOException {
+        String line = """
+      {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"unknown"}
+      """;
+        JsonNode history = new ObjectMapper().readTree(line);
+        List<String> events = List.of("w1-3-0", "w1-3-1");
+        assertEquals(List.of(), HistoryChecks.neverSent(List.of(history), events));
+    }
+
+    @Test
     void everyConfirmedEventAppearsExactlyOnce() throws IOException {
         String line = """
         {"op":"append","who":"w1","batch":3,"events":["w1-3-0","w1-3-1"],"outcome":"saved"}
