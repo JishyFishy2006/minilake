@@ -242,3 +242,27 @@ A nightly CI job runs 1,000 seeds. It is not part of the test suite, and it does
 ### Revisit when
 
 More people work on minilake. Running it on each PR would then be worth the wait.
+
+## D7: Every harness run kills writers, timed by attempt
+
+**Date:** 2026-12-30
+**Status:** Accepted
+**Task:** #14 (kill writers mid-write)
+
+### Decision
+
+- Every writer is its own process, in every run. Each run kills one or two of the three with `SIGKILL`.
+- A kill comes up to 30 ms after a randomly chosen attempt starts, not after a random time.
+- A writer notes "started" before each append and the outcome after it. A start with no outcome counts as `unknown`.
+
+### Reasons
+
+- One kind of run means every check covers kills, with no second mode to maintain.
+- A writer's first append is far slower than the rest, because Java is still loading classes. Kills at a random time from the start nearly all hit batch 1, before anything was written.
+- A killed writer cannot say what happened, so the harness must not guess: the batch may or may not be saved.
+
+### What we gave up
+
+- Runs are slower, since each one starts three Java processes: about 1.5 seconds a seed on the owner's machine, so D6's 1,000 seeds take about 25 minutes instead of 12.
+- The seed picks who is killed and at which attempt, but not the exact moment (D3).
+- `SIGKILL` leaves the operating system running, so this proves nothing about power cuts (D2).

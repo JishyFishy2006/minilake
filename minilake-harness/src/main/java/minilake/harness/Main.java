@@ -12,7 +12,7 @@ public final class Main {
 
     private Main() {}
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) throws IOException, InterruptedException {
         int seeds = 20;
         long from = 1;
         for (int i = 0; i < args.length - 1; i += 2) {
