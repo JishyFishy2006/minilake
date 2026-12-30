@@ -1,5 +1,6 @@
 package minilake.harness;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
@@ -9,7 +10,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.ConcurrentModificationException;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -87,7 +90,27 @@ final class Harness {
 
         Path file = lake.resolve("history.jsonl");
         Files.write(file, history);
-        problems.addAll(NoGaps.check(new LocalLogStore(lake.resolve("t"))));
+        LocalLogStore log = new LocalLogStore(lake.resolve("t"));
+        problems.addAll(NoGaps.check(log));
+        // adding history checks
+        List<JsonNode> parsed = new ArrayList<>();
+        for (String line : history) {
+            parsed.add(JSON.readTree(line));
+        }
+        try {
+            Table table = Table.open(lake, "t", new ParquetDataFiles());
+            Map<Long, List<String>> idsByVersion = new HashMap<>();
+            for (long v = 0; v <= log.latestVersion(); v++) {
+                idsByVersion.put(
+                        v, table.read(v).stream().map(Event::id).sorted().toList());
+            }
+            problems.addAll(HistoryChecks.neverSent(parsed, idsByVersion.get(log.latestVersion())));
+            problems.addAll(HistoryChecks.confirmedExactlyOnce(parsed, idsByVersion.get(log.latestVersion())));
+            problems.addAll(HistoryChecks.batchesAllOrNothing(parsed, idsByVersion.get(log.latestVersion())));
+            problems.addAll(HistoryChecks.readsMatchTheirVersion(parsed, idsByVersion));
+        } catch (Exception e) {
+            problems.add("could not read the table: " + e);
+        }
         return new Result(seed, file, problems);
     }
 

@@ -61,7 +61,8 @@ final class HistoryChecks {
 
         return missingEvents;
     }
-    /** @return one message per batch that is neither fully in the table once nor fully missing */
+
+    /** @return one message per batch that is neither fully in the table once nor fully missing; empty if there are none */
     static List<String> batchesAllOrNothing(List<JsonNode> history, List<String> tableIds) {
         List<String> incompleteBatches = new ArrayList<>();
         for (JsonNode node : history) {
@@ -94,6 +95,10 @@ final class HistoryChecks {
         return incompleteBatches;
     }
 
+    /**
+     * @param idsByVersion the sorted ids the table holds at each version
+     * @return one message per read that did not get exactly the events of the version it asked for; empty if there are none
+     */
     static List<String> readsMatchTheirVersion(List<JsonNode> history, Map<Long, List<String>> idsByVersion) {
         List<String> badReads = new ArrayList<>();
         for (JsonNode node : history) {

@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import minilake.storage.LogStore;
 
-/** The one check so far: every version from 0 to the latest exists. */
+/** Checks that every version from 0 to the latest exists. */
 final class NoGaps {
 
     private NoGaps() {}
