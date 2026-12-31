@@ -123,6 +123,7 @@ final class Harness {
             problems.addAll(HistoryChecks.confirmedExactlyOnce(history, idsByVersion.get(log.latestVersion())));
             problems.addAll(HistoryChecks.batchesAllOrNothing(history, idsByVersion.get(log.latestVersion())));
             problems.addAll(HistoryChecks.readsMatchTheirVersion(history, idsByVersion));
+            problems.addAll(HistoryChecks.failedNeverSaved(history, idsByVersion.get(log.latestVersion())));
         } catch (Exception e) {
             problems.add("could not read the table: " + e);
         }

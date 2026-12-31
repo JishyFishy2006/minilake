@@ -120,7 +120,7 @@ final class HistoryChecks {
         return badReads;
     }
 
-    /**@return one message per batch that has all writes failed but has events in table */
+    /** @return one message per batch whose every attempt failed but that has events in the table; empty if there are none */
     static List<String> failedNeverSaved(List<JsonNode> history, List<String> tableIds) {
         Map<String, Set<String>> batchesToEvents = new HashMap<>();
         Map<String, Boolean> batchesAllFailed = new HashMap<>();
@@ -144,7 +144,8 @@ final class HistoryChecks {
             if (entry.getValue()) {
                 for (String event : batchesToEvents.get(entry.getKey())) {
                     if (tableIds.contains(event)) {
-                        failedSavedBatches.add(entry.getKey() + " failed but is in table");
+                        failedSavedBatches.add(entry.getKey() + " failed but is in the table");
+                        break;
                     }
                 }
             }

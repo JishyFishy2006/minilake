@@ -249,4 +249,80 @@ class HistoryChecksTest {
         assertEquals(
                 List.of("w0 batch 1 failed but is in the table"), HistoryChecks.failedNeverSaved(histories, tableIds));
     }
+
+    @Test
+    void failedBatchMissingFromTheTableIsFine() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"failed"}
+          """));
+        assertEquals(List.of(), HistoryChecks.failedNeverSaved(histories, List.of()));
+    }
+
+    @Test
+    void failedThenUnknownMayBeInTheTable() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"failed"}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"unknown"}
+          """));
+        assertEquals(List.of(), HistoryChecks.failedNeverSaved(histories, List.of("w0-1-0", "w0-1-1")));
+    }
+
+    @Test
+    void failedThenSavedMayBeInTheTable() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"failed"}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"read","who":"r0","asOf":0,"ids":[]}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"saved"}
+          """));
+        assertEquals(List.of(), HistoryChecks.failedNeverSaved(histories, List.of("w0-1-0", "w0-1-1")));
+    }
+
+    @Test
+    void anotherWritersSavedBatchDoesNotHideAFailedOne() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"failed"}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w1","batch":1,"events":["w1-1-0"],"outcome":"saved"}
+          """));
+        assertEquals(
+                List.of("w0 batch 1 failed but is in the table"),
+                HistoryChecks.failedNeverSaved(histories, List.of("w0-1-0", "w1-1-0")));
+    }
+
+    @Test
+    void unknownThenFailedMayBeInTheTable() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"unknown"}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"failed"}
+          """));
+        assertEquals(List.of(), HistoryChecks.failedNeverSaved(histories, List.of("w0-1-0")));
+    }
+
+    @Test
+    void aBatchThatFailedTwiceIsReportedOnce() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"failed"}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"failed"}
+          """));
+        assertEquals(
+                List.of("w0 batch 1 failed but is in the table"),
+                HistoryChecks.failedNeverSaved(histories, List.of("w0-1-0")));
+    }
 }
