@@ -237,4 +237,16 @@ class HistoryChecksTest {
                 Map.of(0L, List.of(), 1L, List.of("w1-3-0", "w1-3-1"), 2L, List.of("w0-1-0", "w1-3-0", "w1-3-1"));
         assertEquals(List.of(), HistoryChecks.readsMatchTheirVersion(histories, idsByVersion));
     }
+
+    @Test
+    void noEventsInTableIfAllWritesFail() throws IOException {
+        String line = """
+        {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"failed"}
+      """;
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree(line));
+        List<String> tableIds = List.of("w0-1-0", "w0-1-1");
+        assertEquals(
+                List.of("w0 batch 1 failed but is in the table"), HistoryChecks.failedNeverSaved(histories, tableIds));
+    }
 }

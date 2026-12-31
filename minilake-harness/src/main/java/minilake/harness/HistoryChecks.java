@@ -3,6 +3,7 @@ package minilake.harness;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -117,5 +118,37 @@ final class HistoryChecks {
             }
         }
         return badReads;
+    }
+
+    /**@return one message per batch that has all writes failed but has events in table */
+    static List<String> failedNeverSaved(List<JsonNode> history, List<String> tableIds) {
+        Map<String, Set<String>> batchesToEvents = new HashMap<>();
+        Map<String, Boolean> batchesAllFailed = new HashMap<>();
+        List<String> failedSavedBatches = new ArrayList<>();
+        for (JsonNode node : history) {
+            if (node.get("op").asText().equals("read")) {
+                continue;
+            }
+            String batchName =
+                    node.get("who").asText() + " batch " + node.get("batch").asInt();
+            batchesAllFailed.putIfAbsent(batchName, true);
+            if (!(node.get("outcome").asText().equals("failed"))) {
+                batchesAllFailed.put(batchName, false);
+            }
+            for (JsonNode event : node.get("events")) {
+                batchesToEvents.computeIfAbsent(batchName, k -> new HashSet<>()).add(event.asText());
+            }
+        }
+
+        for (Map.Entry<String, Boolean> entry : batchesAllFailed.entrySet()) {
+            if (entry.getValue()) {
+                for (String event : batchesToEvents.get(entry.getKey())) {
+                    if (tableIds.contains(event)) {
+                        failedSavedBatches.add(entry.getKey() + " failed but is in table");
+                    }
+                }
+            }
+        }
+        return failedSavedBatches;
     }
 }
