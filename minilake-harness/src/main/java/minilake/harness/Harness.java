@@ -69,7 +69,7 @@ final class Harness {
         for (int w = 0; w < WRITERS; w++) {
             writers.add(startWriter(lake, seed, w));
         }
-        // At least one writer is killed and at least one is left to carry on.
+        // Aim to kill one or two writers, and always leave one to carry on. A writer that finishes first escapes.
         SplittableRandom random = new SplittableRandom(seed); // Random's first draw is the same for all small seeds
         int kills = random.nextInt(1, WRITERS);
         ExecutorService pool = Executors.newFixedThreadPool(READERS + kills);

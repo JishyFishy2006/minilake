@@ -251,7 +251,7 @@ More people work on minilake. Running it on each PR would then be worth the wait
 
 ### Decision
 
-- Every writer is its own process, in every run. Each run kills one or two of the three with `SIGKILL`.
+- Every writer is its own process, in every run. Each run aims to kill one or two of the three with `SIGKILL`.
 - A kill comes up to 30 ms after a randomly chosen attempt starts, not after a random time.
 - A writer notes "started" before each append and the outcome after it. A start with no outcome counts as `unknown`.
 
@@ -264,5 +264,5 @@ More people work on minilake. Running it on each PR would then be worth the wait
 ### What we gave up
 
 - Runs are slower, since each one starts three Java processes: about 1.5 seconds a seed on the owner's machine, so D6's 1,000 seeds take about 25 minutes instead of 12.
-- The seed picks who is killed and at which attempt, but not the exact moment (D3).
+- The seed picks how many writers are killed (w0, or w0 and w1) and at which attempt, but not the exact moment (D3). A writer that finishes first escapes its kill.
 - `SIGKILL` leaves the operating system running, so this proves nothing about power cuts (D2).
