@@ -120,10 +120,13 @@ final class HistoryChecks {
         return badReads;
     }
 
-    /** @return one message per batch whose every attempt failed but that has events in the table; empty if there are none */
+    /**
+     * @return one message per batch that has events in the table although no attempt was "saved" or "unknown"; empty if
+     *     there are none
+     */
     static List<String> failedNeverSaved(List<JsonNode> history, List<String> tableIds) {
         Map<String, Set<String>> batchesToEvents = new HashMap<>();
-        Map<String, Boolean> batchesAllFailed = new HashMap<>();
+        Map<String, Boolean> noReasonToBeSaved = new HashMap<>();
         List<String> failedSavedBatches = new ArrayList<>();
         for (JsonNode node : history) {
             if (node.get("op").asText().equals("read")) {
@@ -131,16 +134,19 @@ final class HistoryChecks {
             }
             String batchName =
                     node.get("who").asText() + " batch " + node.get("batch").asInt();
-            batchesAllFailed.putIfAbsent(batchName, true);
-            if (!(node.get("outcome").asText().equals("failed"))) {
-                batchesAllFailed.put(batchName, false);
+            noReasonToBeSaved.putIfAbsent(batchName, true);
+            // "already saved" is no excuse: it means an earlier attempt saved the batch, so that attempt's answer
+            // counts.
+            String outcome = node.get("outcome").asText();
+            if (outcome.equals("saved") || outcome.equals("unknown")) {
+                noReasonToBeSaved.put(batchName, false);
             }
             for (JsonNode event : node.get("events")) {
                 batchesToEvents.computeIfAbsent(batchName, k -> new HashSet<>()).add(event.asText());
             }
         }
 
-        for (Map.Entry<String, Boolean> entry : batchesAllFailed.entrySet()) {
+        for (Map.Entry<String, Boolean> entry : noReasonToBeSaved.entrySet()) {
             if (entry.getValue()) {
                 for (String event : batchesToEvents.get(entry.getKey())) {
                     if (tableIds.contains(event)) {

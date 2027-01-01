@@ -87,6 +87,11 @@ final class Writer {
         Files.writeString(history, JSON.writeValueAsString(line) + "\n", StandardOpenOption.APPEND);
     }
 
+    /** Each attempt has two lines, a start and an outcome. */
+    static int attemptsStarted(Path history) throws IOException {
+        return (Files.readAllLines(history).size() + 1) / 2;
+    }
+
     /** @return one line per attempt; an attempt cut off by a kill has the outcome "unknown" and no "end" */
     static List<JsonNode> readHistory(Path file) throws IOException {
         String text = Files.readString(file);

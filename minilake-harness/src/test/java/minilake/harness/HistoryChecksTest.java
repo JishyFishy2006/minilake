@@ -239,7 +239,7 @@ class HistoryChecksTest {
     }
 
     @Test
-    void noEventsInTableIfAllWritesFail() throws IOException {
+    void failedBatchInTheTableIsReported() throws IOException {
         String line = """
         {"op":"append","who":"w0","batch":1,"events":["w0-1-0","w0-1-1"],"outcome":"failed"}
       """;
@@ -320,6 +320,20 @@ class HistoryChecksTest {
           """));
         histories.add(new ObjectMapper().readTree("""
           {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"failed"}
+          """));
+        assertEquals(
+                List.of("w0 batch 1 failed but is in the table"),
+                HistoryChecks.failedNeverSaved(histories, List.of("w0-1-0")));
+    }
+
+    @Test
+    void alreadySavedAfterOnlyFailuresIsReported() throws IOException {
+        List<JsonNode> histories = new ArrayList<>();
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"failed"}
+          """));
+        histories.add(new ObjectMapper().readTree("""
+          {"op":"append","who":"w0","batch":1,"events":["w0-1-0"],"outcome":"already saved"}
           """));
         assertEquals(
                 List.of("w0 batch 1 failed but is in the table"),

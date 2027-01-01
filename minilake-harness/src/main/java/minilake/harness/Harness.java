@@ -151,8 +151,7 @@ final class Harness {
      */
     private static void killDuring(int attempt, Process writer, Path history, int delayMs)
             throws IOException, InterruptedException {
-        // Each attempt has two lines, so attempt n starts at line 2n - 1.
-        while (Files.readAllLines(history).size() < 2 * attempt - 1 && writer.isAlive()) {
+        while (Writer.attemptsStarted(history) < attempt && writer.isAlive()) {
             Thread.sleep(1);
         }
         Thread.sleep(delayMs);
