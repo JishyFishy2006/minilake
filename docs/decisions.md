@@ -227,7 +227,7 @@ Gson was the alternative. The two were not benchmarked.
 
 ### Decision
 
-A nightly CI job runs 1,000 seeds. It is not part of the test suite, and it does not run on every PR. #15 builds the job. Each PR runs 50 seeds instead, which takes about a minute.
+A nightly CI job runs 1,000 seeds. It is not part of the test suite, and it does not run on every PR. #15 builds the job. Each PR runs 50 seeds instead, which takes about two minutes on GitHub.
 
 ### Reasons
 
