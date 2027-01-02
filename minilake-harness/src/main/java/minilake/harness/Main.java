@@ -25,6 +25,7 @@ public final class Main {
         int failures = 0;
         Path parent = Files.createTempDirectory("minilake-harness-");
         for (long seed = from; seed < from + seeds; seed++) {
+            System.out.println("seed " + seed); // printed first, so a crash or hang still shows its seed
             Harness.Result result = Harness.run(seed, parent);
             if (result.problems().isEmpty()) {
                 delete(result.history().getParent());

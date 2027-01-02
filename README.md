@@ -14,7 +14,7 @@ cd minilake
 ./gradlew :minilake-harness:run --args="--seeds 20"
 ```
 
-The first run also downloads Gradle, the libraries and, if you don't have it, Java 21. After that, each seed takes a second or two. When every promise holds, it prints:
+The first run also downloads Gradle, the libraries and, if you don't have it, Java 21. After that, each seed takes a second or two. It prints each seed as it starts. When every promise holds, it ends with:
 
 ```
 20 seeds run, 0 failed
@@ -34,7 +34,7 @@ A failed seed prints its number, what went wrong and where its history is saved.
 - **All or nothing.** A batch of events is saved completely or not at all.
 - **Safe to send again.** Each sender numbers its batches, so sending the same batch twice stores it once.
 - **Honest about doubt.** If minilake can't tell whether a batch was saved, it says so, and you send the batch again.
-- **Steady reads.** A read sees one complete version of the table, the latest or an older one, while others keep writing.
+- **Steady reads.** A read sees one complete version of the table, the latest or an older one, while others keep writing. Open the table again to see what they have added.
 
 ## What it doesn't
 

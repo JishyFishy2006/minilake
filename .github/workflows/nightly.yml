@@ -23,9 +23,11 @@ jobs:
 
       # --rerun: without it, Gradle may reuse an old result from its cache and kill nothing
       - name: Run the killed-writer test
+        timeout-minutes: 15
         run: ./gradlew :minilake-harness:test --rerun --tests '*aKilledWriter*'
 
       - name: Run the harness with 1,000 seeds
+        if: ${{ !cancelled() }} # run even if the test above failed
         timeout-minutes: 120
         run: ./gradlew :minilake-harness:run --args="--seeds 1000"
 
