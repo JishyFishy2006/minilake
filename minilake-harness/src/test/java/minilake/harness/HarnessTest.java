@@ -3,14 +3,20 @@ package minilake.harness;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import minilake.core.Event;
+import minilake.core.Table;
+import minilake.parquet.ParquetDataFiles;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
 import org.junit.jupiter.api.Test;
@@ -34,7 +40,7 @@ class HarnessTest {
     }
 
     @Test
-    void aLongOutageEndsInAFailedAppendAndTheRunStillPasses() throws IOException {
+    void aLongOutageEndsInAFailedAppendAndTheRunStillPasses() throws Exception {
         boolean sawFailed = false;
         for (long seed = 0; seed < 30 && !sawFailed; seed++) {
             Harness.Result result = Harness.run(seed, tmp);
@@ -87,12 +93,62 @@ class HarnessTest {
     }
 
     @Test
-    void realRunHasNoGapsAndSavesAHistory() throws IOException {
+    void realRunHasNoGapsAndSavesAHistory() throws Exception {
         Harness.Result result = Harness.run(3, tmp);
         assertEquals(List.of(), result.problems());
         String history = Files.readString(result.history());
         assertTrue(history.contains("\"op\":\"append\""));
         assertTrue(history.contains("\"op\":\"read\""));
+    }
+
+    /** Runs seeds until a kill leaves a data file whose batch was never saved: the case where an event could leak. */
+    @Test
+    void aKilledWritersLeftoverFileIsNotInTheTableAndTheOthersCarryOn() throws Exception {
+        for (long seed = 1; seed <= 20; seed++) {
+            Harness.Result result = Harness.run(seed, tmp);
+            assertEquals(List.of(), result.problems());
+            Path lake = result.history().getParent();
+
+            List<JsonNode> survivor = Writer.readHistory(Writer.historyFile(lake, "w2")); // w2 is never killed
+            assertEquals(
+                    Harness.BATCHES,
+                    survivor.stream()
+                            .filter(n -> n.get("outcome").asText().endsWith("saved"))
+                            .count());
+
+            List<JsonNode> killed = Writer.readHistory(Writer.historyFile(lake, "w0")); // w0 always is
+            JsonNode last = killed.get(killed.size() - 1);
+            String lastEvent = last.get("events").get(0).asText();
+            boolean cutOff = !last.has("end");
+            if (cutOff && !tableIds(lake).contains(lastEvent) && filesHolding(lake, lastEvent) > 0) {
+                assertEquals("unknown", last.get("outcome").asText());
+                return;
+            }
+        }
+        fail("no kill left behind the data file of an unsaved batch in 20 seeds");
+    }
+
+    private static List<String> tableIds(Path lake) throws IOException {
+        return Table.open(lake, "t", new ParquetDataFiles()).read().stream()
+                .map(Event::id)
+                .toList();
+    }
+
+    /** Counts the data files on disk that hold the event, whether or not the log mentions them. */
+    private static int filesHolding(Path lake, String eventId) throws IOException {
+        int count = 0;
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(lake.resolve("t"), "*.parquet")) {
+            for (Path file : files) {
+                try {
+                    if (new ParquetDataFiles().read(file).stream().anyMatch(e -> e.id().equals(eventId))) {
+                        count++;
+                    }
+                } catch (IOException | RuntimeException halfWritten) {
+                    // the kill landed while this file was being written
+                }
+            }
+        }
+        return count;
     }
 
     @Test

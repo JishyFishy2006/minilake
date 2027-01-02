@@ -3,6 +3,7 @@ package minilake.harness;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -117,5 +118,44 @@ final class HistoryChecks {
             }
         }
         return badReads;
+    }
+
+    /**
+     * @return one message per batch that has events in the table although no attempt was "saved" or "unknown"; empty if
+     *     there are none
+     */
+    static List<String> failedNeverSaved(List<JsonNode> history, List<String> tableIds) {
+        Map<String, Set<String>> batchesToEvents = new HashMap<>();
+        Map<String, Boolean> noReasonToBeSaved = new HashMap<>();
+        List<String> failedSavedBatches = new ArrayList<>();
+        for (JsonNode node : history) {
+            if (node.get("op").asText().equals("read")) {
+                continue;
+            }
+            String batchName =
+                    node.get("who").asText() + " batch " + node.get("batch").asInt();
+            noReasonToBeSaved.putIfAbsent(batchName, true);
+            // "already saved" is no excuse: it means an earlier attempt saved the batch, so that attempt's answer
+            // counts.
+            String outcome = node.get("outcome").asText();
+            if (outcome.equals("saved") || outcome.equals("unknown")) {
+                noReasonToBeSaved.put(batchName, false);
+            }
+            for (JsonNode event : node.get("events")) {
+                batchesToEvents.computeIfAbsent(batchName, k -> new HashSet<>()).add(event.asText());
+            }
+        }
+
+        for (Map.Entry<String, Boolean> entry : noReasonToBeSaved.entrySet()) {
+            if (entry.getValue()) {
+                for (String event : batchesToEvents.get(entry.getKey())) {
+                    if (tableIds.contains(event)) {
+                        failedSavedBatches.add(entry.getKey() + " failed but is in the table");
+                        break;
+                    }
+                }
+            }
+        }
+        return failedSavedBatches;
     }
 }
