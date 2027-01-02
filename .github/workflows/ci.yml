@@ -35,4 +35,4 @@ jobs:
           name: failed-runs
           path: |
             /tmp/minilake-harness-*
-            minilake-harness/build/tmp/test/work
+            /tmp/junit-*
