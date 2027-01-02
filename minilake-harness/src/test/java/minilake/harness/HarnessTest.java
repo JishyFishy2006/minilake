@@ -20,11 +20,12 @@ import minilake.parquet.ParquetDataFiles;
 import minilake.storage.LocalLogStore;
 import minilake.storage.LogStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.CleanupMode;
 import org.junit.jupiter.api.io.TempDir;
 
 class HarnessTest {
 
-    @TempDir
+    @TempDir(cleanup = CleanupMode.ON_SUCCESS) // a failed test keeps its history for CI to upload
     Path tmp;
 
     @Test
@@ -44,7 +45,7 @@ class HarnessTest {
         boolean sawFailed = false;
         for (long seed = 0; seed < 30 && !sawFailed; seed++) {
             Harness.Result result = Harness.run(seed, tmp);
-            assertEquals(List.of(), result.problems());
+            assertEquals(List.of(), result.problems(), "seed " + seed);
             sawFailed = Files.readString(result.history()).contains("\"outcome\":\"failed\"");
         }
         assertTrue(sawFailed, "no append ended in failed across 30 seeds");
@@ -106,7 +107,7 @@ class HarnessTest {
     void aKilledWritersLeftoverFileIsNotInTheTableAndTheOthersCarryOn() throws Exception {
         for (long seed = 1; seed <= 20; seed++) {
             Harness.Result result = Harness.run(seed, tmp);
-            assertEquals(List.of(), result.problems());
+            assertEquals(List.of(), result.problems(), "seed " + seed);
             Path lake = result.history().getParent();
 
             List<JsonNode> survivor = Writer.readHistory(Writer.historyFile(lake, "w2")); // w2 is never killed

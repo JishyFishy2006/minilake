@@ -21,5 +21,20 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v5
 
+      # A step that times out counts as failed, so its files are still uploaded. A job that times out is cancelled.
       - name: Build and test
+        timeout-minutes: 15
         run: ./gradlew build
+
+      - name: Run the harness with 50 seeds
+        timeout-minutes: 15
+        run: ./gradlew :minilake-harness:run --args="--seeds 50"
+
+      - name: Keep the failed runs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failed-runs
+          path: |
+            /tmp/minilake-harness-*
+            /tmp/junit-*

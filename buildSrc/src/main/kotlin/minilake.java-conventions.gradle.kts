@@ -21,7 +21,10 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
-    testLogging { events("passed", "failed", "skipped") }  // prints each test
+    testLogging {
+        events("passed", "failed", "skipped") // prints each test
+        setExceptionFormat("full") // and why it failed, such as the harness seed
+    }
 }
 
 // `./gradlew build` fails on unformatted code; `./gradlew spotlessApply` fixes it.
