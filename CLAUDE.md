@@ -6,7 +6,7 @@ It is a learning and portfolio project: the owner must be able to explain every 
 
 ## Status
 
-Done: Gradle skeleton with six modules, CI with a format check, and a Parquet round-trip spike that chose parquet-java (D1). Core can create a table, append events with all-or-nothing commits, and read it at the latest or any older version; DuckDB reads its tables. Several writers can append at once, resent batches are recognised, and a commit with an unclear result is reported as unknown. The harness runs writers (each its own process, some killed mid-append) and readers under injected log failures with `./gradlew :minilake-harness:run --args="--seeds 20"` and checks that nothing confirmed was lost or duplicated, no event appears that nobody sent, every batch is all there or all missing, every read matches one complete version, no batch is in the table after only failed attempts, and versions have no gaps. CI runs 50 seeds on every PR, and 1,000 seeds plus the killed-writer test every night; a failed run is kept as a download. The CLI and bench modules hold only a placeholder test.
+Steps 1 and 2 are done; step 3 is next. `README.md` says what works and what is guaranteed. The CLI and bench modules are placeholders.
 
 Build order. Finish a step's proof before starting the next one:
 
@@ -33,7 +33,7 @@ Read `docs/decisions.md` before designing or changing behaviour: it holds the ru
 
 ## Toolkits
 
-The owner wants to get fluent with Matt Pocock's skills, ponytail and ECC. When one fits the moment, name it and say in a line why. Use this one tool per job; add an ECC tool only where the table has a gap.
+The owner wants to get fluent with Matt Pocock's skills, ponytail and ECC. When one fits the moment, name it and say in a line why. Use this one tool per job; add an ECC tool only where the table has a gap. The ECC plugin is off here: the four ECC tools in the table are local copies in `.claude/`, which Git ignores.
 
 | Moment | Use |
 |---|---|
@@ -45,11 +45,11 @@ The owner wants to get fluent with Matt Pocock's skills, ponytail and ECC. When 
 | Build a ticket | `/mattpocock-skills:implement`, which drives `mattpocock-skills:tdd` |
 | Keep code small | `ponytail:ponytail` |
 | Review a PR | `ponytail:ponytail-review` |
-| Hunt for swallowed errors in commit or storage code | `ecc:silent-failure-hunter` agent |
+| Hunt for swallowed errors in commit or storage code | `silent-failure-hunter` agent |
 | Chase a hard bug | `mattpocock-skills:diagnosing-bugs` |
-| Walk through unfamiliar code | `ecc:code-tour` |
-| Write the Docker setup (step 3) | `ecc:docker-patterns` |
-| Review agent access (step 4) | `ecc:agent-security-hardening` |
+| Walk through unfamiliar code | `code-tour` |
+| Write the Docker setup (step 3) | `docker-patterns` |
+| Review agent access (step 4) | `agent-security-hardening` |
 | Learn a concept | `/mattpocock-skills:teach` |
 | Look back after a step | `/mattpocock-skills:retro` |
 

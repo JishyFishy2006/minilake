@@ -13,3 +13,6 @@ build
 .project
 .settings/
 bin/
+
+# Local Claude Code settings and tools
+.claude/
